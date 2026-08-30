@@ -88,12 +88,6 @@ pub enum Mode {
     Search,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Focus {
-    Tree,
-    Preview,
-}
-
 #[derive(Default, Clone, Copy)]
 pub struct Layout {
     pub tree: Rect,
@@ -116,7 +110,7 @@ pub struct App {
     pub tree_scroll: usize,
     pub preview_scroll: u16,
     pub mode: Mode,
-    pub focus: Focus,
+    pub markdown: bool,
     pub attached: Option<Attached>,
     pub pending_attach: bool,
     pub attach_when_listed: Option<u32>,
@@ -137,6 +131,7 @@ pub struct App {
 
 impl App {
     pub fn new(cfg: Config, scan_tx: Sender<ScanCmd>, daemon: Option<DaemonClient>, daemon_error: Option<String>, size: (u16, u16)) -> App {
+        let markdown = cfg.markdown;
         App {
             cfg,
             daemon,
@@ -153,7 +148,7 @@ impl App {
             tree_scroll: 0,
             preview_scroll: 0,
             mode: Mode::Deck,
-            focus: Focus::Tree,
+            markdown,
             attached: None,
             pending_attach: false,
             attach_when_listed: None,
@@ -948,21 +943,16 @@ impl App {
 
     fn on_key_deck(&mut self, k: KeyEvent) {
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
-        if self.focus == Focus::Preview {
-            match k.code {
-                KeyCode::Char('j') | KeyCode::Down => self.preview_scroll = self.preview_scroll.saturating_add(1),
-                KeyCode::Char('k') | KeyCode::Up => self.preview_scroll = self.preview_scroll.saturating_sub(1),
-                KeyCode::PageDown | KeyCode::Char(' ') => self.preview_scroll = self.preview_scroll.saturating_add(self.layout.preview.height.saturating_sub(2)),
-                KeyCode::PageUp => self.preview_scroll = self.preview_scroll.saturating_sub(self.layout.preview.height.saturating_sub(2)),
-                KeyCode::Char('g') => self.preview_scroll = 0,
-                KeyCode::Tab | KeyCode::Esc | KeyCode::Char('h') | KeyCode::Left => self.focus = Focus::Tree,
-                KeyCode::Char('q') => self.should_quit = true,
-                KeyCode::Char('?') => self.mode = Mode::Help,
-                _ => {}
-            }
-            return;
-        }
+        let page = self.layout.preview.height.saturating_sub(2).max(1);
         match k.code {
+            KeyCode::Char('J') => self.preview_scroll = self.preview_scroll.saturating_add(3),
+            KeyCode::Char('K') => self.preview_scroll = self.preview_scroll.saturating_sub(3),
+            KeyCode::PageDown => self.preview_scroll = self.preview_scroll.saturating_add(page),
+            KeyCode::PageUp => self.preview_scroll = self.preview_scroll.saturating_sub(page),
+            KeyCode::Char('m') => {
+                self.markdown = !self.markdown;
+                self.status(if self.markdown { "preview: markdown" } else { "preview: plain text" });
+            }
             KeyCode::Char('q') => self.should_quit = true,
             KeyCode::Char('Q') => {
                 self.mode = Mode::Confirm { msg: "Shut down the daemon and all managed instances? [y/N]".into(), action: ConfirmAction::Shutdown };
@@ -973,8 +963,6 @@ impl App {
             KeyCode::Char('k') | KeyCode::Up => self.move_sel(-1),
             KeyCode::Char('d') if ctrl => self.move_sel(self.layout.tree.height as i64 / 2),
             KeyCode::Char('u') if ctrl => self.move_sel(-(self.layout.tree.height as i64 / 2)),
-            KeyCode::PageDown => self.move_sel(self.layout.tree.height as i64 - 2),
-            KeyCode::PageUp => self.move_sel(-(self.layout.tree.height as i64 - 2)),
             KeyCode::Char('g') | KeyCode::Home => self.move_sel(-(self.rows.len() as i64)),
             KeyCode::Char('G') | KeyCode::End => self.move_sel(self.rows.len() as i64),
             KeyCode::Char('h') | KeyCode::Left => {
@@ -993,7 +981,6 @@ impl App {
             KeyCode::Enter => self.enter_selected(),
             KeyCode::Char('E') => self.expand_all_under(),
             KeyCode::Char('C') => self.collapse_subtree(),
-            KeyCode::Tab => self.focus = Focus::Preview,
             KeyCode::Char('n') => self.open_spawn_form(),
             KeyCode::Char('r') => self.resume_selected(),
             KeyCode::Char('x') | KeyCode::Char('X') => {
@@ -1050,6 +1037,8 @@ impl App {
         }
     }
 
+    /// Enter: attach to a live instance; resume an external session in a new instance;
+    /// otherwise toggle the node.
     fn enter_selected(&mut self) {
         let Some(row) = self.selected_row().cloned() else { return };
         match &row.kind {
@@ -1057,6 +1046,27 @@ impl App {
                 let id = *id;
                 if self.instance(id).map(|i| i.alive).unwrap_or(false) {
                     self.attach(id);
+                } else {
+                    self.toggle_selected();
+                }
+            }
+            RowKind::Session(p) => {
+                let Some(s) = self.sessions.get(p).cloned() else { return };
+                if let Some(id) = self.instance_for_session(p) {
+                    if self.instance(id).map(|i| i.alive).unwrap_or(false) {
+                        self.attach(id);
+                        return;
+                    }
+                }
+                if self.session_live(&s) {
+                    // Running in some other terminal; a second process on the same session would fight it.
+                    self.status("session is running outside agentdeck — space/l to browse, r to resume anyway");
+                    self.toggle_selected();
+                    return;
+                }
+                if harness::resume_args(s.harness, &s).is_some() {
+                    self.status(format!("resuming {} in a new instance…", truncate(&s.display_title(), 40)));
+                    self.resume_selected();
                 } else {
                     self.toggle_selected();
                 }
@@ -1092,7 +1102,6 @@ impl App {
             }
             MouseEventKind::Down(MouseButton::Left) => {
                 if in_tree {
-                    self.focus = Focus::Tree;
                     let idx = self.tree_scroll + (m.row.saturating_sub(self.layout.tree.y)) as usize;
                     if idx < self.rows.len() {
                         let double = self.last_click.map(|(i, t)| i == idx && t.elapsed() < Duration::from_millis(450)).unwrap_or(false);
@@ -1106,8 +1115,6 @@ impl App {
                             self.last_click = Some((idx, Instant::now()));
                         }
                     }
-                } else if in_preview {
-                    self.focus = Focus::Preview;
                 }
             }
             _ => {}

@@ -1,6 +1,7 @@
 //! Drawing: the deck (tree + preview), popups, and the attached terminal.
 
-use crate::app::{App, Focus, Mode, Row, RowKind, HARNESSES};
+use crate::app::{App, Mode, Row, RowKind, HARNESSES};
+use crate::md;
 use crate::daemon::proto::InstanceInfo;
 use crate::model::*;
 use crate::term;
@@ -100,8 +101,7 @@ fn draw_footer(f: &mut Frame, app: &App, area: Rect) {
     } else {
         let keys: &[(&str, &str)] = match app.mode {
             Mode::Search => &[("enter", "apply"), ("esc", "clear")],
-            _ if app.focus == Focus::Preview => &[("j/k", "scroll"), ("tab", "tree"), ("q", "quit")],
-            _ => &[("enter", "attach/open"), ("n", "new"), ("r", "resume"), ("x", "kill"), ("space", "toggle"), ("E/C", "expand/collapse all"), ("f", "filter"), ("/", "search"), ("tab", "preview"), ("?", "help"), ("q", "quit")],
+            _ => &[("enter", "attach/resume"), ("space", "toggle"), ("n", "new"), ("x", "kill"), ("J/K", "scroll preview"), ("m", "markdown"), ("f", "filter"), ("/", "search"), ("?", "help"), ("q", "quit")],
         };
         let mut spans = vec![];
         for (k, d) in keys {
@@ -274,10 +274,9 @@ fn row_line(app: &App, row: &Row, width: u16, selected: bool) -> Line<'static> {
 }
 
 fn draw_tree(f: &mut Frame, app: &mut App, area: Rect) {
-    let focused = app.focus == Focus::Tree;
     let block = Block::default()
         .borders(Borders::ALL)
-        .border_style(Style::default().fg(if focused { Color::Rgb(217, 119, 87) } else { DIM }))
+        .border_style(Style::default().fg(Color::Rgb(217, 119, 87)))
         .title(Span::styled(" agents ", Style::default().bold()));
     let inner = block.inner(area);
     f.render_widget(block, area);
@@ -346,12 +345,31 @@ fn state_line(s: &SessionState, live: bool) -> Line<'static> {
     Line::from(vec![Span::styled(format!("{:<11}", "state"), Style::default().fg(DIM)), Span::styled(txt, Style::default().fg(color))])
 }
 
+/// Plain text block (tool input/output): verbatim lines, indented.
 fn text_block(title: &str, text: &str, max_lines: usize) -> Vec<Line<'static>> {
     let mut out = vec![Line::from(Span::styled(title.to_string(), Style::default().fg(DIM).italic()))];
     for l in text.lines().take(max_lines) {
         out.push(Line::from(Span::raw(format!("  {l}"))));
     }
     if text.lines().count() > max_lines {
+        out.push(Line::from(Span::styled("  …", Style::default().fg(DIM))));
+    }
+    out
+}
+
+/// Prose block (prompts, replies): rendered as Markdown when enabled.
+fn prose_block(app: &App, title: &str, text: &str, max_lines: usize) -> Vec<Line<'static>> {
+    if !app.markdown {
+        return text_block(title, text, max_lines);
+    }
+    let mut out = vec![Line::from(Span::styled(title.to_string(), Style::default().fg(DIM).italic()))];
+    let rendered = md::render(text);
+    let n = rendered.len();
+    for mut l in rendered.into_iter().take(max_lines) {
+        l.spans.insert(0, Span::raw("  "));
+        out.push(l);
+    }
+    if n > max_lines {
         out.push(Line::from(Span::styled("  …", Style::default().fg(DIM))));
     }
     out
@@ -372,11 +390,11 @@ fn session_lines(app: &App, s: &SessionSummary) -> Vec<Line<'static>> {
     v.extend(usage_lines(&s.usage, s.cost_usd, s.unpriced));
     v.push(Line::raw(""));
     if let Some(p) = &s.last_prompt {
-        v.extend(text_block("last prompt", p, 6));
+        v.extend(prose_block(app, "last prompt", p, 8));
         v.push(Line::raw(""));
     }
     if let Some(a) = &s.last_assistant {
-        v.extend(text_block("last reply", a, 12));
+        v.extend(prose_block(app, "last reply", a, 40));
     }
     v
 }
@@ -456,7 +474,7 @@ fn preview_lines(app: &App, width: u16) -> Vec<Line<'static>> {
             v.extend(usage_lines(&b.usage, b.cost_usd, false));
             v.push(kv("per run", format!("{} tokens · {}", fmt_tokens(b.usage.total() / b.members.len().max(1) as u64), fmt_cost(b.cost_usd / b.members.len().max(1) as f64))));
             v.push(Line::raw(""));
-            v.extend(text_block("prompt template", &b.template, 16));
+            v.extend(prose_block(app, "prompt template", &b.template, 20));
             v
         }
         RowKind::Session(p) => match app.sessions.get(p) {
@@ -496,12 +514,12 @@ fn preview_lines(app: &App, width: u16) -> Vec<Line<'static>> {
             if a.kind == AgentKind::Sub {
                 if let Some(t) = a.turns.first() {
                     v.push(Line::raw(""));
-                    v.extend(text_block("task", &t.prompt, 14));
+                    v.extend(prose_block(app, "task", &t.prompt, 20));
                 }
             }
             if let Some(t) = a.turns.iter().rev().find(|t| !t.assistant_text.is_empty()) {
                 v.push(Line::raw(""));
-                v.extend(text_block("last reply", &t.assistant_text, 12));
+                v.extend(prose_block(app, "last reply", &t.assistant_text, 40));
             }
             v
         }
@@ -513,10 +531,10 @@ fn preview_lines(app: &App, width: u16) -> Vec<Line<'static>> {
             v.push(kv("tools", t.tool_calls.len().to_string()));
             v.extend(usage_lines(&t.usage, t.cost_usd, false));
             v.push(Line::raw(""));
-            v.extend(text_block("prompt", &t.prompt, 30));
+            v.extend(prose_block(app, "prompt", &t.prompt, 40));
             if !t.assistant_text.is_empty() {
                 v.push(Line::raw(""));
-                v.extend(text_block("reply", &t.assistant_text, 30));
+                v.extend(prose_block(app, "reply", &t.assistant_text, 60));
             }
             v
         }
@@ -547,11 +565,10 @@ fn preview_lines(app: &App, width: u16) -> Vec<Line<'static>> {
 }
 
 fn draw_preview(f: &mut Frame, app: &mut App, area: Rect) {
-    let focused = app.focus == Focus::Preview;
     let block = Block::default()
         .borders(Borders::ALL)
-        .border_style(Style::default().fg(if focused { Color::Rgb(217, 119, 87) } else { DIM }))
-        .title(Span::styled(" preview ", Style::default().bold()));
+        .border_style(Style::default().fg(DIM))
+        .title(Span::styled(if app.markdown { " preview · md " } else { " preview " }, Style::default().bold()));
     let inner = block.inner(area);
     f.render_widget(block, area);
     app.layout.preview = inner;
@@ -610,11 +627,12 @@ fn draw_help(f: &mut Frame, app: &App, area: Rect) {
     let detach = term::key_spec_display(&app.cfg.detach_key);
     let rows = [
         ("j/k ↑/↓", "move"), ("h/l ←/→", "collapse / expand (h on a leaf goes to parent)"), ("space", "toggle node"),
-        ("enter", "attach to a live instance / open node"), ("E / C", "expand / collapse whole subtree"),
+        ("enter", "attach to a live instance · resume an external session · open node"), ("E / C", "expand / collapse whole subtree"),
+        ("J/K PgUp/Dn", "scroll the preview"), ("m", "toggle markdown rendering in the preview"),
         ("n", "launch a new harness instance"), ("r", "resume selected session in a new instance"),
         ("x / X", "terminate (SIGHUP) / force kill instance"), ("d", "remove an exited instance"),
         ("f", "cycle harness filter"), ("a", "show all sessions (not only recent)"), ("/", "search title / cwd / model"),
-        ("tab", "focus preview (j/k scroll)"), ("R", "rescan transcripts"), ("g / G", "top / bottom"),
+        ("R", "rescan transcripts"), ("g / G", "top / bottom"),
         (&*format!("{detach}"), "detach from an attached instance back to the deck"),
         ("q", "quit deck (instances keep running)"), ("Q", "quit and shut the daemon down"),
     ];

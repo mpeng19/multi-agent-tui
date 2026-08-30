@@ -25,6 +25,7 @@ rusqlite = { version = "0.40", features = ["bundled"] }
 unicode-width = "0.2"
 uuid = { version = "1", features = ["v4"] }
 toml = "1"
+pulldown-cmark = { version = "0.13", default-features = false }
 
 [profile.release]
 opt-level = 3

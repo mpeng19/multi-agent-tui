@@ -3,6 +3,7 @@ mod client;
 mod config;
 mod daemon;
 mod harness;
+mod md;
 mod model;
 mod pricing;
 mod scan;

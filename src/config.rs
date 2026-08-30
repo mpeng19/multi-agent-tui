@@ -52,6 +52,8 @@ pub struct Config {
     pub pricing: HashMap<String, PriceConfig>,
     /// Scrollback lines kept per managed instance.
     pub scrollback: usize,
+    /// Render prompts / replies in the preview as Markdown (toggle with `m`).
+    pub markdown: bool,
 }
 
 impl Default for Config {
@@ -66,6 +68,7 @@ impl Default for Config {
             custom: HarnessConfig { command: std::env::var("SHELL").unwrap_or_else(|_| "sh".into()), ..Default::default() },
             pricing: HashMap::new(),
             scrollback: 5000,
+            markdown: true,
         }
     }
 }

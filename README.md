@@ -81,14 +81,15 @@ split, a floating window in Zellij/WezTerm, or a plain terminal tab.
 | `j/k` `↑/↓` | move |
 | `h/l` `←/→` | collapse / expand (`h` on a leaf jumps to its parent) |
 | `space` | toggle node |
-| `enter` | attach to a live instance / open node |
+| `enter` | attach to a live instance · resume an external session in a new instance · open node |
 | `E` / `C` | expand / collapse the whole subtree |
 | `n` | launch a new instance (harness, cwd, extra args) |
 | `r` | resume the selected session in a new instance (`claude --resume`, `codex resume`, `pi --session`) |
 | `x` / `X` | terminate (SIGHUP) / force kill the selected instance |
 | `d` | remove an exited instance from the list |
 | `f` | cycle harness filter · `a` show all sessions · `/` search |
-| `tab` | focus the preview pane (`j/k` scroll) |
+| `J/K` `PgUp/PgDn` | scroll the preview pane |
+| `m` | toggle Markdown rendering of prompts/replies in the preview |
 | `R` | rescan transcripts |
 | `Ctrl-\` | detach from an attached instance (configurable) |
 | `q` / `Q` | quit (instances keep running) / quit and stop the daemon |
@@ -101,6 +102,7 @@ Mouse: click selects, double-click opens/attaches, wheel scrolls.
 
 ```toml
 recent_limit = 60          # sessions shown in the deck (a shows all)
+markdown = true            # render prompts/replies as Markdown in the preview (m toggles)
 live_window_secs = 120     # a transcript touched within this window counts as active
 detach_key = "ctrl-\\"     # or "ctrl-]", "ctrl-q", "f12", ...
 scrollback = 5000
