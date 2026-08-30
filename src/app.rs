@@ -88,6 +88,8 @@ pub struct SpawnForm {
 
 pub enum ConfirmAction {
     Kill(u32, bool),
+    /// Wipe transcripts from disk; optionally also forget an exited instance.
+    DeleteSessions(Vec<PathBuf>, Option<u32>),
     Shutdown,
 }
 
@@ -677,6 +679,102 @@ impl App {
         });
     }
 
+    /// `x`: a live instance is terminated; anything dead is wiped from disk (after confirmation).
+    fn kill_or_delete_selected(&mut self, force: bool) {
+        let Some(row) = self.selected_row().cloned() else { return };
+        // Live managed instance -> kill.
+        if let Some(id) = self.selected_instance_id() {
+            if let Some(inst) = self.instance(id).cloned() {
+                if inst.alive {
+                    self.mode = Mode::Confirm {
+                        msg: format!("{} #{} {}? [y/N]", if force { "SIGKILL" } else { "Terminate" }, inst.id, inst.harness),
+                        action: ConfirmAction::Kill(id, force),
+                    };
+                    return;
+                }
+                // Exited instance: wipe its transcript (if any) and forget it.
+                let paths: Vec<PathBuf> = self.links.get(&id).cloned().into_iter().collect();
+                let what = if paths.is_empty() { "exited instance".to_string() } else { "exited instance and its transcript".to_string() };
+                self.mode =
+                    Mode::Confirm { msg: format!("Delete {what} #{id}? [y/N]"), action: ConfirmAction::DeleteSessions(paths, Some(id)) };
+                return;
+            }
+        }
+        let (paths, label): (Vec<PathBuf>, String) = match &row.kind {
+            RowKind::Batch(key) => {
+                let Some(b) = self.batches.get(key) else { return };
+                let mut live = 0;
+                let paths: Vec<PathBuf> = b
+                    .members
+                    .iter()
+                    .filter(|p| match self.sessions.get(*p) {
+                        Some(s) if self.session_live(s) => {
+                            live += 1;
+                            false
+                        }
+                        Some(_) => true,
+                        None => false,
+                    })
+                    .cloned()
+                    .collect();
+                if paths.is_empty() {
+                    self.status("all runs in this batch are still live");
+                    return;
+                }
+                let n = paths.len();
+                (
+                    paths,
+                    format!("{n} transcripts in this batch{}", if live > 0 { format!(" ({live} live ones kept)") } else { String::new() }),
+                )
+            }
+            _ => {
+                let Some(p) = self.row_session(&row) else {
+                    self.status("nothing to delete here");
+                    return;
+                };
+                let Some(s) = self.sessions.get(&p).cloned() else { return };
+                if self.session_live(&s) {
+                    self.status("session is live outside agentdeck — stop it there first");
+                    return;
+                }
+                (vec![p], format!("transcript \"{}\" ({} · {})", truncate(&s.display_title(), 40), s.harness, fmt_cost(s.cost_usd)))
+            }
+        };
+        self.mode = Mode::Confirm { msg: format!("Delete {label} from disk? [y/N]"), action: ConfirmAction::DeleteSessions(paths, None) };
+    }
+
+    fn delete_sessions(&mut self, paths: Vec<PathBuf>, inst: Option<u32>) {
+        let mut ok = 0;
+        let mut failed = 0;
+        for p in paths {
+            let kind = self.sessions.get(&p).map(|s| s.harness).unwrap_or(HarnessKind::Claude);
+            match harness::delete_session_files(kind, &p) {
+                Ok(()) => {
+                    ok += 1;
+                    self.sessions.remove(&p);
+                    self.trees.remove(&p);
+                    self.wanted.remove(&p);
+                }
+                Err(e) => {
+                    failed += 1;
+                    self.status(format!("delete failed: {e:#}"));
+                }
+            }
+        }
+        if let Some(id) = inst {
+            self.send(Request::Remove { id });
+            self.screen_previews.remove(&id);
+        }
+        if failed == 0 {
+            self.status(if inst.is_some() && ok == 0 {
+                "instance removed".to_string()
+            } else {
+                format!("deleted {ok} transcript{}", if ok == 1 { "" } else { "s" })
+            });
+        }
+        self.rows_dirty = true;
+    }
+
     fn selected_instance_id(&self) -> Option<u32> {
         let row = self.selected_row()?;
         match &row.kind {
@@ -911,6 +1009,7 @@ impl App {
                         self.send(Request::Kill { id, force });
                         self.status(format!("sent {} to #{id}", if force { "SIGKILL" } else { "SIGHUP" }));
                     }
+                    ConfirmAction::DeleteSessions(paths, inst) => self.delete_sessions(paths, inst),
                     ConfirmAction::Shutdown => {
                         self.send(Request::Shutdown);
                         self.should_quit = true;
@@ -1024,19 +1123,7 @@ impl App {
             KeyCode::Char('C') => self.collapse_subtree(),
             KeyCode::Char('n') => self.open_spawn_form(),
             KeyCode::Char('r') => self.resume_selected(),
-            KeyCode::Char('x') | KeyCode::Char('X') => {
-                let force = k.code == KeyCode::Char('X');
-                match self.selected_instance_id() {
-                    Some(id) if self.instance(id).map(|i| i.alive).unwrap_or(false) => {
-                        let label = self.instance(id).map(|i| format!("#{} {}", i.id, i.harness)).unwrap_or_default();
-                        self.mode = Mode::Confirm {
-                            msg: format!("{} {label}? [y/N]", if force { "SIGKILL" } else { "Terminate" }),
-                            action: ConfirmAction::Kill(id, force),
-                        };
-                    }
-                    _ => self.status("select a live instance to kill"),
-                }
-            }
+            KeyCode::Char('x') | KeyCode::Char('X') => self.kill_or_delete_selected(k.code == KeyCode::Char('X')),
             KeyCode::Char('d') => match self.selected_instance_id() {
                 Some(id) if self.instance(id).map(|i| !i.alive).unwrap_or(false) => {
                     self.send(Request::Remove { id });

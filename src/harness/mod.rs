@@ -72,6 +72,23 @@ pub fn resume_args(kind: HarnessKind, s: &SessionSummary) -> Option<Vec<String>>
     }
 }
 
+/// Permanently delete a session transcript (and, for Claude Code, the sibling
+/// directory holding its subagent transcripts and tool results).
+pub fn delete_session_files(kind: HarnessKind, path: &Path) -> Result<()> {
+    match std::fs::remove_file(path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e).with_context(|| format!("remove {}", path.display())),
+    }
+    if kind == HarnessKind::Claude {
+        let dir = path.with_extension("");
+        if dir.is_dir() {
+            std::fs::remove_dir_all(&dir).with_context(|| format!("remove {}", dir.display()))?;
+        }
+    }
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 // shared helpers
 // ---------------------------------------------------------------------------

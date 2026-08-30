@@ -95,8 +95,8 @@ split, a floating window in Zellij/WezTerm, or a plain terminal tab.
 | `E` / `C` | expand / collapse the whole subtree |
 | `n` | launch a new instance (harness, cwd, extra args) |
 | `r` | resume the selected session in a new instance (`claude --resume`, `codex resume`, `pi --session`) |
-| `x` / `X` | terminate (SIGHUP) / force kill the selected instance |
-| `d` | remove an exited instance from the list |
+| `x` / `X` | live instance: terminate (SIGHUP) / SIGKILL · exited instance, session or batch: **delete the transcript(s) from disk** — always asks for `y` |
+| `d` | forget an exited instance without touching its transcript |
 | `f` | cycle harness filter · `a` show all sessions · `/` search |
 | `J/K` `PgUp/PgDn` | scroll the preview pane |
 | `m` | toggle Markdown rendering of prompts/replies in the preview |
