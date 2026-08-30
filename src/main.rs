@@ -22,7 +22,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 #[derive(Parser)]
-#[command(name = "agentdeck", version, about = "Popup TUI for managing coding-agent harnesses (Claude Code, Codex, PI) and their agent trees")]
+#[command(name = "agentdeck", version = env!("AGENTDECK_VERSION"), about = "Popup TUI for managing coding-agent harnesses (Claude Code, Codex, PI) and their agent trees")]
 struct Cli {
     #[command(subcommand)]
     cmd: Option<Cmd>,
@@ -173,14 +173,11 @@ fn run_tui(cfg: Config) -> Result<()> {
 
     {
         let tx = tx.clone();
-        std::thread::Builder::new().name("input".into()).spawn(move || loop {
-            match crossterm::event::read() {
-                Ok(ev) => {
-                    if tx.send(AppEvent::Input(ev)).is_err() {
-                        break;
-                    }
+        std::thread::Builder::new().name("input".into()).spawn(move || {
+            while let Ok(ev) = crossterm::event::read() {
+                if tx.send(AppEvent::Input(ev)).is_err() {
+                    break;
                 }
-                Err(_) => break,
             }
         })?;
     }
@@ -235,7 +232,9 @@ fn run_tui(cfg: Config) -> Result<()> {
 fn cmd_new(cfg: &Config, harness: &str, cwd: Option<String>, attach: bool, args: Vec<String>) -> Result<()> {
     let kind = HarnessKind::parse(harness).ok_or_else(|| anyhow::anyhow!("unknown harness {harness} (claude | codex | pi | custom)"))?;
     let (command, hargs, hint) = harness::launch_command(cfg, kind, &args);
-    let cwd = cwd.map(|c| app::expand_tilde(&c)).unwrap_or_else(|| std::env::current_dir().map(|p| p.to_string_lossy().to_string()).unwrap_or_default());
+    let cwd = cwd
+        .map(|c| app::expand_tilde(&c))
+        .unwrap_or_else(|| std::env::current_dir().map(|p| p.to_string_lossy().to_string()).unwrap_or_default());
     let (cols, rows) = crossterm::terminal::size().unwrap_or((120, 40));
     let events = DaemonClient::oneshot(
         &Request::Spawn { harness: kind, command, args: hargs, cwd, session_hint: hint, rows: rows.saturating_sub(1), cols, name: None },
@@ -267,7 +266,7 @@ fn cmd_ls() -> Result<()> {
             if list.is_empty() {
                 println!("no managed instances");
             }
-            println!("{:<4} {:<7} {:<7} {:<8} {:<10} {:<36} {}", "ID", "HARNESS", "STATE", "PID", "STARTED", "SESSION", "CWD");
+            println!("{:<4} {:<7} {:<7} {:<8} {:<10} {:<36} CWD", "ID", "HARNESS", "STATE", "PID", "STARTED", "SESSION");
             for i in list {
                 println!(
                     "{:<4} {:<7} {:<7} {:<8} {:<10} {:<36} {}",
@@ -288,7 +287,7 @@ fn cmd_ls() -> Result<()> {
 fn refresh_all(cfg: &Config, fresh: bool) -> Result<Vec<SessionSummary>> {
     let store = store::Store::open_default()?;
     let mut found = harness::discover_all(cfg);
-    found.sort_by(|a, b| b.mtime.cmp(&a.mtime));
+    found.sort_by_key(|a| std::cmp::Reverse(a.mtime));
     let mut out = Vec::with_capacity(found.len());
     for d in found {
         if !fresh {
@@ -309,7 +308,7 @@ fn refresh_all(cfg: &Config, fresh: bool) -> Result<Vec<SessionSummary>> {
             Err(e) => eprintln!("warn: {}: {e}", d.path.display()),
         }
     }
-    out.sort_by(|a, b| b.last_activity.cmp(&a.last_activity));
+    out.sort_by_key(|a| std::cmp::Reverse(a.last_activity));
     Ok(out)
 }
 
@@ -317,8 +316,8 @@ fn cmd_sessions(cfg: &Config, limit: usize, fresh: bool) -> Result<()> {
     let t0 = std::time::Instant::now();
     let all = refresh_all(cfg, fresh)?;
     println!(
-        "{:<8} {:<7} {:<10} {:<9} {:>5} {:>5} {:>4} {:>7} {:>7} {:>7} {:>7} {:>8}  {:<28} {}",
-        "ID", "HARNESS", "LAST", "STATE", "TURNS", "TOOLS", "SUB", "IN", "CACHE_R", "CACHE_W", "OUT", "COST", "CWD", "TITLE"
+        "{:<8} {:<7} {:<10} {:<9} {:>5} {:>5} {:>4} {:>7} {:>7} {:>7} {:>7} {:>8}  {:<28} TITLE",
+        "ID", "HARNESS", "LAST", "STATE", "TURNS", "TOOLS", "SUB", "IN", "CACHE_R", "CACHE_W", "OUT", "COST", "CWD"
     );
     for s in all.iter().take(limit) {
         let state = match &s.state {
@@ -374,7 +373,15 @@ fn cmd_show(cfg: &Config, sel: &str) -> Result<()> {
 
 fn print_agent(a: &AgentNode, depth: usize) {
     let pad = "  ".repeat(depth);
-    println!("{pad}● {} [{}] {} tools, {} turns, {} {}", a.label, a.model.as_deref().unwrap_or("?"), a.tool_call_count(), a.turns.len(), fmt_tokens(a.usage.total()), fmt_cost(a.cost_usd));
+    println!(
+        "{pad}● {} [{}] {} tools, {} turns, {} {}",
+        a.label,
+        a.model.as_deref().unwrap_or("?"),
+        a.tool_call_count(),
+        a.turns.len(),
+        fmt_tokens(a.usage.total()),
+        fmt_cost(a.cost_usd)
+    );
     for t in &a.turns {
         println!("{pad}  › {}", first_line(&t.prompt, 80));
         for tc in &t.tool_calls {
@@ -399,7 +406,16 @@ fn cmd_stats(days: i64) -> Result<()> {
     let mut total = 0.0;
     for (h, n, u, c) in rows {
         total += c;
-        println!("{:<8} {:>6} {:>9} {:>9} {:>9} {:>9} {:>9}", h, n, fmt_tokens(u.input), fmt_tokens(u.cache_read), fmt_tokens(u.cache_write), fmt_tokens(u.output), fmt_cost(c));
+        println!(
+            "{:<8} {:>6} {:>9} {:>9} {:>9} {:>9} {:>9}",
+            h,
+            n,
+            fmt_tokens(u.input),
+            fmt_tokens(u.cache_read),
+            fmt_tokens(u.cache_write),
+            fmt_tokens(u.output),
+            fmt_cost(c)
+        );
     }
     println!("total cost (last {days}d): {}", fmt_cost(total));
     Ok(())

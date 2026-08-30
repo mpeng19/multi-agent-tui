@@ -59,7 +59,7 @@ pub fn parse(path: &Path) -> Result<ParsedSession> {
     let mut messages = 0u32;
 
     for v in &lines {
-        let ts = v.get("timestamp").and_then(|t| parse_ts(t));
+        let ts = v.get("timestamp").and_then(parse_ts);
         if let Some(t) = ts {
             if started.is_none() {
                 started = Some(t);
@@ -87,7 +87,7 @@ pub fn parse(path: &Path) -> Result<ParsedSession> {
             }
             Some("message") => {
                 let Some(msg) = v.get("message") else { continue };
-                let ts = ts.or_else(|| msg.get("timestamp").and_then(|t| parse_ts(t)));
+                let ts = ts.or_else(|| msg.get("timestamp").and_then(parse_ts));
                 match str_of(msg, "role") {
                     Some("user") => {
                         let text = content_text(msg.get("content").unwrap_or(&Value::Null));
@@ -112,7 +112,15 @@ pub fn parse(path: &Path) -> Result<ParsedSession> {
                             model = Some(m.to_string());
                         }
                         if agent.turns.is_empty() {
-                            agent.turns.push(Turn { prompt: "(no prompt)".into(), started: ts, ended: ts, tool_calls: vec![], assistant_text: String::new(), usage: Usage::default(), cost_usd: 0.0 });
+                            agent.turns.push(Turn {
+                                prompt: "(no prompt)".into(),
+                                started: ts,
+                                ended: ts,
+                                tool_calls: vec![],
+                                assistant_text: String::new(),
+                                usage: Usage::default(),
+                                cost_usd: 0.0,
+                            });
                         }
                         let ti = agent.turns.len() - 1;
                         if let Some(u) = msg.get("usage") {
@@ -241,13 +249,20 @@ mod tests {
     #[test]
     fn parses_session() {
         let body = concat!(
-            r#"{"type":"session","version":3,"id":"abc123","timestamp":"2026-08-01T10:00:00.000Z","cwd":"/tmp/pi"}"#, "\n",
-            r#"{"type":"model_change","id":"m1","parentId":null,"timestamp":"2026-08-01T10:00:00.100Z","provider":"anthropic","modelId":"claude-sonnet-4-5"}"#, "\n",
-            r#"{"type":"message","id":"u1","parentId":"m1","timestamp":"2026-08-01T10:00:01.000Z","message":{"role":"user","content":"list files"}}"#, "\n",
-            r#"{"type":"message","id":"a1","parentId":"u1","timestamp":"2026-08-01T10:00:03.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Listing."},{"type":"toolCall","id":"tc1","name":"bash","arguments":{"command":"ls -la"}}],"provider":"anthropic","model":"claude-sonnet-4-5","usage":{"input":100,"output":20,"cacheRead":50,"cacheWrite":10,"totalTokens":180,"cost":{"input":0.0003,"output":0.0003,"cacheRead":0.0000015,"cacheWrite":0.0000375,"total":0.001}},"stopReason":"toolUse"}}"#, "\n",
-            r#"{"type":"message","id":"t1","parentId":"a1","timestamp":"2026-08-01T10:00:04.000Z","message":{"role":"toolResult","toolCallId":"tc1","toolName":"bash","content":[{"type":"text","text":"a.txt\nb.txt"}],"isError":false}}"#, "\n",
-            r#"{"type":"message","id":"a2","parentId":"t1","timestamp":"2026-08-01T10:00:06.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Two files."}],"provider":"anthropic","model":"claude-sonnet-4-5","usage":{"input":150,"output":10,"cacheRead":0,"cacheWrite":0,"totalTokens":160,"cost":{"total":0.0005}},"stopReason":"stop"}}"#, "\n",
-            r#"{"type":"session_info","id":"i1","parentId":"a2","timestamp":"2026-08-01T10:00:07.000Z","name":"List files"}"#, "\n",
+            r#"{"type":"session","version":3,"id":"abc123","timestamp":"2026-08-01T10:00:00.000Z","cwd":"/tmp/pi"}"#,
+            "\n",
+            r#"{"type":"model_change","id":"m1","parentId":null,"timestamp":"2026-08-01T10:00:00.100Z","provider":"anthropic","modelId":"claude-sonnet-4-5"}"#,
+            "\n",
+            r#"{"type":"message","id":"u1","parentId":"m1","timestamp":"2026-08-01T10:00:01.000Z","message":{"role":"user","content":"list files"}}"#,
+            "\n",
+            r#"{"type":"message","id":"a1","parentId":"u1","timestamp":"2026-08-01T10:00:03.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Listing."},{"type":"toolCall","id":"tc1","name":"bash","arguments":{"command":"ls -la"}}],"provider":"anthropic","model":"claude-sonnet-4-5","usage":{"input":100,"output":20,"cacheRead":50,"cacheWrite":10,"totalTokens":180,"cost":{"input":0.0003,"output":0.0003,"cacheRead":0.0000015,"cacheWrite":0.0000375,"total":0.001}},"stopReason":"toolUse"}}"#,
+            "\n",
+            r#"{"type":"message","id":"t1","parentId":"a1","timestamp":"2026-08-01T10:00:04.000Z","message":{"role":"toolResult","toolCallId":"tc1","toolName":"bash","content":[{"type":"text","text":"a.txt\nb.txt"}],"isError":false}}"#,
+            "\n",
+            r#"{"type":"message","id":"a2","parentId":"t1","timestamp":"2026-08-01T10:00:06.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Two files."}],"provider":"anthropic","model":"claude-sonnet-4-5","usage":{"input":150,"output":10,"cacheRead":0,"cacheWrite":0,"totalTokens":160,"cost":{"total":0.0005}},"stopReason":"stop"}}"#,
+            "\n",
+            r#"{"type":"session_info","id":"i1","parentId":"a2","timestamp":"2026-08-01T10:00:07.000Z","name":"List files"}"#,
+            "\n",
         );
         let p = std::env::temp_dir().join(format!("agentdeck-test-{}-pi.jsonl", std::process::id()));
         std::fs::write(&p, body).unwrap();

@@ -52,7 +52,7 @@ pub fn render_screen(screen: &vt100::Screen, area: Rect, buf: &mut Buffer) -> Op
             if contents.is_empty() {
                 bcell.set_symbol(" ");
             } else {
-                bcell.set_symbol(&contents);
+                bcell.set_symbol(contents);
             }
             bcell.set_style(style);
             if cell.is_wide() {
@@ -114,7 +114,22 @@ pub fn encode_key(key: &KeyEvent, app_cursor: bool) -> Option<Vec<u8>> {
     let alt = m.contains(KeyModifiers::ALT);
     let ctrl = m.contains(KeyModifiers::CONTROL);
     let mut out = Vec::new();
-    if alt && !matches!(key.code, KeyCode::Up | KeyCode::Down | KeyCode::Left | KeyCode::Right | KeyCode::Home | KeyCode::End | KeyCode::PageUp | KeyCode::PageDown | KeyCode::Delete | KeyCode::Insert | KeyCode::F(_)) {
+    if alt
+        && !matches!(
+            key.code,
+            KeyCode::Up
+                | KeyCode::Down
+                | KeyCode::Left
+                | KeyCode::Right
+                | KeyCode::Home
+                | KeyCode::End
+                | KeyCode::PageUp
+                | KeyCode::PageDown
+                | KeyCode::Delete
+                | KeyCode::Insert
+                | KeyCode::F(_)
+        )
+    {
         out.push(0x1b);
     }
     let modded = xterm_mod(m);
@@ -161,9 +176,9 @@ pub fn encode_key(key: &KeyEvent, app_cursor: bool) -> Option<Vec<u8>> {
         KeyCode::F(n) => match n {
             1..=4 => {
                 if modded > 1 {
-                    out.extend_from_slice(format!("\x1b[1;{modded}{}", (b'P' + n as u8 - 1) as char).as_bytes());
+                    out.extend_from_slice(format!("\x1b[1;{modded}{}", (b'P' + n - 1) as char).as_bytes());
                 } else {
-                    out.extend_from_slice(&[0x1b, b'O', b'P' + n as u8 - 1]);
+                    out.extend_from_slice(&[0x1b, b'O', b'P' + n - 1]);
                 }
             }
             5 => csi_tilde(&mut out, 15),

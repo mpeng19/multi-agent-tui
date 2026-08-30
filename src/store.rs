@@ -214,11 +214,6 @@ impl Store {
         Ok(())
     }
 
-    pub fn record_instance_session(&self, id: u32, session_id: &str) -> Result<()> {
-        self.conn.execute("UPDATE instances SET session_id=?2 WHERE id=?1", params![id, session_id])?;
-        Ok(())
-    }
-
     /// Aggregate stats over sessions with activity since `since` (unix secs).
     pub fn totals_since(&self, since: i64) -> Result<Vec<(String, u64, Usage, f64)>> {
         let mut st = self.conn.prepare(

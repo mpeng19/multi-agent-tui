@@ -7,17 +7,12 @@ use std::path::PathBuf;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
+#[derive(Default)]
 pub struct HarnessConfig {
     pub command: String,
     pub args: Vec<String>,
     /// Extra session roots to scan, in addition to the default ones.
     pub session_roots: Vec<PathBuf>,
-}
-
-impl Default for HarnessConfig {
-    fn default() -> Self {
-        HarnessConfig { command: String::new(), args: vec![], session_roots: vec![] }
-    }
 }
 
 #[derive(Debug, Clone, Deserialize)]

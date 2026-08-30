@@ -45,9 +45,19 @@ custom command) — both *across* instances and *inside* one: every session is s
 
 ## Install
 
+Prebuilt binaries for macOS (Apple Silicon / Intel) and Linux (x86_64 / arm64) are on the
+[releases page](https://github.com/mpeng19/multi-agent-tui/releases): download the tarball for
+your platform and put `agentdeck` somewhere on your `PATH`.
+
+From source (Rust 1.85+):
+
 ```sh
-cargo install --path .
+cargo install --git https://github.com/mpeng19/multi-agent-tui --locked
+# or, from a checkout:
+make install          # cargo install --path . --locked
 ```
+
+`agentdeck --version` prints the release version (plus the git describe when built from a checkout).
 
 ## Use
 
@@ -154,6 +164,18 @@ Environment: `AGENTDECK_SOCK` overrides the daemon socket path (`/tmp/agentdeck-
 - Sessions that were *not* started through the deck are still listed with their full tree and
   usage; they just can't be attached (use `r` to resume them in a managed instance).
 
+## Development
+
+```sh
+make check      # fmt-check + clippy -D warnings + tests + release build (what CI runs)
+make fmt        # rustfmt (max_width 140, see rustfmt.toml)
+make lint
+make test
+```
+
+Releases: push a `v*` tag; the release workflow builds the four platform tarballs, attaches them
+(with sha256 sums) to a GitHub release and generates the notes from the commits.
+
 ## Layout
 
 ```
@@ -168,3 +190,7 @@ src/store.rs       SQLite persistence
 src/pricing.rs     model price table
 src/model.rs       shared data model
 ```
+
+## License
+
+MIT — see [LICENSE](LICENSE).

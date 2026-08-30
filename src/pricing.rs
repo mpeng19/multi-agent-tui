@@ -100,10 +100,8 @@ pub fn lookup(model: &str) -> Option<Price> {
     }
     let mut best: Option<(usize, Price)> = None;
     for (prefix, price) in TABLE {
-        if m.starts_with(prefix) {
-            if best.map(|(l, _)| prefix.len() > l).unwrap_or(true) {
-                best = Some((prefix.len(), *price));
-            }
+        if m.starts_with(prefix) && best.map(|(l, _)| prefix.len() > l).unwrap_or(true) {
+            best = Some((prefix.len(), *price));
         }
     }
     if let Some((_, p)) = best {

@@ -108,7 +108,8 @@ pub(crate) fn parse_ts(v: &Value) -> Option<DateTime<Utc>> {
         Value::Number(n) => {
             let f = n.as_f64()?;
             // seconds vs milliseconds
-            let (secs, nanos) = if f > 1e12 { ((f / 1000.0).floor(), ((f % 1000.0) * 1e6) as u32) } else { (f.floor(), ((f.fract()) * 1e9) as u32) };
+            let (secs, nanos) =
+                if f > 1e12 { ((f / 1000.0).floor(), ((f % 1000.0) * 1e6) as u32) } else { (f.floor(), ((f.fract()) * 1e9) as u32) };
             DateTime::from_timestamp(secs as i64, nanos)
         }
         _ => None,
@@ -176,35 +177,35 @@ pub(crate) fn clean_prompt(s: &str) -> String {
 /// Human one-liner for a tool invocation.
 pub(crate) fn tool_summary(name: &str, input: &Value) -> String {
     let get = |k: &str| input.get(k).and_then(Value::as_str).map(str::to_string);
-    let s = match name {
-        "Bash" | "bash" | "shell" | "exec_command" | "local_shell" | "container.exec" => {
-            get("command").or_else(|| get("cmd")).or_else(|| {
-                input.get("command").and_then(Value::as_array).map(|a| {
-                    a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" ")
+    let s =
+        match name {
+            "Bash" | "bash" | "shell" | "exec_command" | "local_shell" | "container.exec" => get("command")
+                .or_else(|| get("cmd"))
+                .or_else(|| {
+                    input.get("command").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" "))
                 })
-            }).or_else(|| get("description"))
-        }
-        "Read" | "Write" | "Edit" | "MultiEdit" | "NotebookEdit" | "read" | "write" | "edit" | "read_file" | "write_file" | "edit_file" => {
-            get("file_path").or_else(|| get("path")).or_else(|| get("notebook_path"))
-        }
-        "Glob" | "glob" | "Grep" | "grep" | "ls" | "find" => {
-            let p = get("pattern").unwrap_or_default();
-            let path = get("path").unwrap_or_default();
-            Some(if path.is_empty() { p } else { format!("{p}  in {path}") })
-        }
-        "Agent" | "Task" | "spawn_agent" | "subagent" => get("description").or_else(|| get("task")).or_else(|| get("prompt")),
-        "WebFetch" | "WebSearch" | "web_fetch" | "web_search" | "fetch" => get("url").or_else(|| get("query")),
-        "Skill" => get("skill"),
-        "apply_patch" => get("input").map(|p| p.lines().find(|l| l.starts_with("*** ") && !l.starts_with("*** Begin")).unwrap_or("patch").to_string()),
-        "update_plan" => Some("plan update".into()),
-        _ => None,
-    };
-    let s = s.or_else(|| {
-        // First short string field of the input.
-        input.as_object().and_then(|o| {
-            o.values().find_map(|v| v.as_str().map(str::to_string))
+                .or_else(|| get("description")),
+            "Read" | "Write" | "Edit" | "MultiEdit" | "NotebookEdit" | "read" | "write" | "edit" | "read_file" | "write_file"
+            | "edit_file" => get("file_path").or_else(|| get("path")).or_else(|| get("notebook_path")),
+            "Glob" | "glob" | "Grep" | "grep" | "ls" | "find" => {
+                let p = get("pattern").unwrap_or_default();
+                let path = get("path").unwrap_or_default();
+                Some(if path.is_empty() { p } else { format!("{p}  in {path}") })
+            }
+            "Agent" | "Task" | "spawn_agent" | "subagent" => get("description").or_else(|| get("task")).or_else(|| get("prompt")),
+            "WebFetch" | "WebSearch" | "web_fetch" | "web_search" | "fetch" => get("url").or_else(|| get("query")),
+            "Skill" => get("skill"),
+            "apply_patch" => get("input")
+                .map(|p| p.lines().find(|l| l.starts_with("*** ") && !l.starts_with("*** Begin")).unwrap_or("patch").to_string()),
+            "update_plan" => Some("plan update".into()),
+            _ => None,
+        };
+    let s = s
+        .or_else(|| {
+            // First short string field of the input.
+            input.as_object().and_then(|o| o.values().find_map(|v| v.as_str().map(str::to_string)))
         })
-    }).unwrap_or_default();
+        .unwrap_or_default();
     first_line(&s, 90)
 }
 

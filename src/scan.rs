@@ -17,23 +17,22 @@ pub enum ScanEvent {
     Session(Box<ParsedSession>),
     Removed(PathBuf),
     /// Wall time of one discovery+parse pass.
-    Pass { files: usize, parsed: usize, ms: u128 },
+    Pass {
+        files: usize,
+        parsed: usize,
+        ms: u128,
+    },
 }
 
 pub enum ScanCmd {
     /// Load (and keep refreshing) the tree for this session.
     WantTree(PathBuf),
-    /// Stop keeping a tree for this session.
-    DropTree(PathBuf),
     Rescan,
 }
 
 pub fn start<E: Send + 'static>(cfg: Config, tx: Sender<E>, map: fn(ScanEvent) -> E) -> Sender<ScanCmd> {
     let (ctx, crx) = std::sync::mpsc::channel::<ScanCmd>();
-    std::thread::Builder::new()
-        .name("scan".into())
-        .spawn(move || run(cfg, tx, map, crx))
-        .expect("spawn scan thread");
+    std::thread::Builder::new().name("scan".into()).spawn(move || run(cfg, tx, map, crx)).expect("spawn scan thread");
     ctx
 }
 
@@ -69,9 +68,6 @@ fn run<E: Send + 'static>(cfg: Config, tx: Sender<E>, map: fn(ScanEvent) -> E, c
                         deadline = Instant::now();
                     }
                 }
-                Ok(ScanCmd::DropTree(p)) => {
-                    wanted.remove(&p);
-                }
                 Ok(ScanCmd::Rescan) => {
                     force = true;
                     known.clear();
@@ -84,7 +80,7 @@ fn run<E: Send + 'static>(cfg: Config, tx: Sender<E>, map: fn(ScanEvent) -> E, c
 
         let t0 = Instant::now();
         let mut found = harness::discover_all(&cfg);
-        found.sort_by(|a, b| b.mtime.cmp(&a.mtime));
+        found.sort_by_key(|a| std::cmp::Reverse(a.mtime));
         let recent: HashSet<PathBuf> = found.iter().take(cfg.recent_limit).map(|d| d.path.clone()).collect();
         let mut seen: HashSet<PathBuf> = HashSet::with_capacity(found.len());
         let mut parsed = 0usize;

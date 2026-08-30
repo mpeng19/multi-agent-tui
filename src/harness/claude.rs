@@ -53,7 +53,7 @@ pub fn discover(cfg: &Config, out: &mut Vec<Discovered>) {
 
 struct AgentBuilder {
     agent: AgentNode,
-    seen_msg_ids: HashMap<String, usize>, // message id -> turn index
+    seen_msg_ids: HashMap<String, usize>,     // message id -> turn index
     pending: HashMap<String, (usize, usize)>, // tool_use id -> (turn, idx)
     last_was_text: bool,
     messages: u32,
@@ -112,7 +112,7 @@ impl AgentBuilder {
     }
 
     fn feed(&mut self, v: &Value) {
-        let ts = v.get("timestamp").and_then(|t| parse_ts(t));
+        let ts = v.get("timestamp").and_then(parse_ts);
         let Some(msg) = v.get("message") else { return };
         match str_of(v, "type") {
             Some("user") => {
@@ -231,7 +231,7 @@ impl AgentBuilder {
                                     ended: None,
                                     child_agent: None,
                                 };
-                                let ti = self.agent.turns.len().saturating_sub(1).max(0);
+                                let ti = self.agent.turns.len().saturating_sub(1);
                                 let turn = self.current_turn(ts);
                                 turn.tool_calls.push(node);
                                 let ci = turn.tool_calls.len() - 1;
@@ -395,11 +395,23 @@ pub fn parse(path: &Path) -> Result<ParsedSession> {
             // Orphan: synthesise an Agent tool call in the last turn.
             let ts = agent.started;
             let turn = if root.turns.is_empty() {
-                root.turns.push(Turn { prompt: "(no prompt)".into(), started: ts, ended: ts, tool_calls: vec![], assistant_text: String::new(), usage: Usage::default(), cost_usd: 0.0 });
+                root.turns.push(Turn {
+                    prompt: "(no prompt)".into(),
+                    started: ts,
+                    ended: ts,
+                    tool_calls: vec![],
+                    assistant_text: String::new(),
+                    usage: Usage::default(),
+                    cost_usd: 0.0,
+                });
                 root.turns.last_mut().unwrap()
             } else {
                 // Best effort: the turn active when the agent started.
-                let idx = root.turns.iter().rposition(|t| t.started.zip(ts).map(|(a, b)| a <= b).unwrap_or(false)).unwrap_or(root.turns.len() - 1);
+                let idx = root
+                    .turns
+                    .iter()
+                    .rposition(|t| t.started.zip(ts).map(|(a, b)| a <= b).unwrap_or(false))
+                    .unwrap_or(root.turns.len() - 1);
                 &mut root.turns[idx]
             };
             turn.tool_calls.push(ToolCallNode {

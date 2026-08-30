@@ -4,6 +4,12 @@ version = "0.1.0"
 edition = "2021"
 description = "Popup TUI for managing coding-agent harnesses (Claude Code, Codex, PI) and their agent trees"
 license = "MIT"
+repository = "https://github.com/mpeng19/multi-agent-tui"
+readme = "README.md"
+keywords = ["tui", "agents", "claude-code", "codex", "terminal"]
+categories = ["command-line-utilities", "development-tools"]
+rust-version = "1.85"
+build = "build.rs"
 
 [[bin]]
 name = "agentdeck"

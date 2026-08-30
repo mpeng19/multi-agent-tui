@@ -1,8 +1,8 @@
 //! Drawing: the deck (tree + preview), popups, and the attached terminal.
 
 use crate::app::{App, Mode, Row, RowKind, HARNESSES};
-use crate::md;
 use crate::daemon::proto::InstanceInfo;
+use crate::md;
 use crate::model::*;
 use crate::term;
 use chrono::Utc;
@@ -38,10 +38,8 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     draw_header(f, app, chunks[0]);
     let tree_w = (area.width as f32 * 0.46).round() as u16;
     let tree_w = tree_w.clamp(30, area.width.saturating_sub(30).max(30));
-    let body = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([Constraint::Length(tree_w), Constraint::Min(20)])
-        .split(chunks[1]);
+    let body =
+        Layout::default().direction(Direction::Horizontal).constraints([Constraint::Length(tree_w), Constraint::Min(20)]).split(chunks[1]);
     draw_tree(f, app, body[0]);
     draw_preview(f, app, body[1]);
     draw_footer(f, app, chunks[2]);
@@ -101,7 +99,18 @@ fn draw_footer(f: &mut Frame, app: &App, area: Rect) {
     } else {
         let keys: &[(&str, &str)] = match app.mode {
             Mode::Search => &[("enter", "apply"), ("esc", "clear")],
-            _ => &[("enter", "attach/resume"), ("space", "toggle"), ("n", "new"), ("x", "kill"), ("J/K", "scroll preview"), ("m", "markdown"), ("f", "filter"), ("/", "search"), ("?", "help"), ("q", "quit")],
+            _ => &[
+                ("enter", "attach/resume"),
+                ("space", "toggle"),
+                ("n", "new"),
+                ("x", "kill"),
+                ("J/K", "scroll preview"),
+                ("m", "markdown"),
+                ("f", "filter"),
+                ("/", "search"),
+                ("?", "help"),
+                ("q", "quit"),
+            ],
         };
         let mut spans = vec![];
         for (k, d) in keys {
@@ -131,7 +140,11 @@ fn state_glyph(app: &App, s: Option<&SessionSummary>, inst: Option<&InstanceInfo
 fn row_line(app: &App, row: &Row, width: u16, selected: bool) -> Line<'static> {
     let indent = "  ".repeat(row.depth as usize);
     let expander = if row.has_children {
-        if row.expanded { "▾ " } else { "▸ " }
+        if row.expanded {
+            "▾ "
+        } else {
+            "▸ "
+        }
     } else {
         "  "
     };
@@ -148,7 +161,11 @@ fn row_line(app: &App, row: &Row, width: u16, selected: bool) -> Line<'static> {
                 spans.push(Span::styled(i.harness.label().to_string(), Style::default().fg(harness_color(i.harness)).bold()));
                 spans.push(Span::raw(" "));
                 let title = sess.map(|s| s.display_title()).unwrap_or_else(|| {
-                    if i.alive { fmt_path(&i.cwd, 30) } else { format!("exited {}", i.exit_code.map(|c| c.to_string()).unwrap_or_default()) }
+                    if i.alive {
+                        fmt_path(&i.cwd, 30)
+                    } else {
+                        format!("exited {}", i.exit_code.map(|c| c.to_string()).unwrap_or_default())
+                    }
                 });
                 spans.push(Span::raw(title));
                 if let Some(s) = sess {
@@ -174,7 +191,11 @@ fn row_line(app: &App, row: &Row, width: u16, selected: bool) -> Line<'static> {
         }
         RowKind::Batch(key) => {
             if let Some(b) = app.batches.get(key) {
-                let glyph = if b.working > 0 { Span::styled("●", Style::default().fg(Color::Green)) } else { Span::styled("⚙", Style::default().fg(DIM)) };
+                let glyph = if b.working > 0 {
+                    Span::styled("●", Style::default().fg(Color::Green))
+                } else {
+                    Span::styled("⚙", Style::default().fg(DIM))
+                };
                 spans.push(glyph);
                 spans.push(Span::raw(" "));
                 spans.push(Span::styled(b.harness.label().to_string(), Style::default().fg(harness_color(b.harness))));
@@ -261,7 +282,7 @@ fn row_line(app: &App, row: &Row, width: u16, selected: bool) -> Line<'static> {
             break;
         }
     }
-    if rw > 0 && used + rw + 1 <= width as usize {
+    if rw > 0 && used + rw < width as usize {
         let pad = width as usize - used - rw;
         fitted.push(Span::raw(" ".repeat(pad)));
         fitted.push(Span::styled(right, Style::default().fg(DIM)));
@@ -321,7 +342,10 @@ fn usage_lines(u: &Usage, cost: f64, unpriced: bool) -> Vec<Line<'static>> {
         Line::from(vec![
             Span::styled(format!("{:<11}", "tokens"), Style::default().fg(DIM)),
             Span::raw(format!("in {}  ", fmt_tokens(u.input))),
-            Span::styled(format!("cache r {}  w {}  ", fmt_tokens(u.cache_read), fmt_tokens(u.cache_write)), Style::default().fg(Color::Cyan)),
+            Span::styled(
+                format!("cache r {}  w {}  ", fmt_tokens(u.cache_read), fmt_tokens(u.cache_write)),
+                Style::default().fg(Color::Cyan),
+            ),
             Span::raw(format!("out {}", fmt_tokens(u.output))),
         ]),
         Line::from(vec![
@@ -378,7 +402,18 @@ fn prose_block(app: &App, title: &str, text: &str, max_lines: usize) -> Vec<Line
 fn session_lines(app: &App, s: &SessionSummary) -> Vec<Line<'static>> {
     let mut v = vec![];
     v.push(Line::from(Span::styled(s.display_title(), Style::default().bold())));
-    v.push(kv("harness", format!("{}  ·  {}{}", s.harness, s.model.as_deref().unwrap_or("?"), match s.entrypoint.as_deref() { Some(e) => format!("  ·  via {e}"), None => String::new() })));
+    v.push(kv(
+        "harness",
+        format!(
+            "{}  ·  {}{}",
+            s.harness,
+            s.model.as_deref().unwrap_or("?"),
+            match s.entrypoint.as_deref() {
+                Some(e) => format!("  ·  via {e}"),
+                None => String::new(),
+            }
+        ),
+    ));
     v.push(state_line(&s.state, app.session_live(s)));
     v.push(kv("cwd", fmt_path(&s.cwd, 70)));
     v.push(kv("session", s.id.clone()));
@@ -386,7 +421,10 @@ fn session_lines(app: &App, s: &SessionSummary) -> Vec<Line<'static>> {
     let last = s.last_activity.map(fmt_ago).unwrap_or("?".into());
     let dur = s.duration().map(fmt_duration).unwrap_or("?".into());
     v.push(kv("time", format!("{started} · last {last} · {dur}")));
-    v.push(kv("activity", format!("{} turns · {} messages · {} tool calls · {} subagents", s.turns, s.messages, s.tool_calls, s.subagents)));
+    v.push(kv(
+        "activity",
+        format!("{} turns · {} messages · {} tool calls · {} subagents", s.turns, s.messages, s.tool_calls, s.subagents),
+    ));
     v.extend(usage_lines(&s.usage, s.cost_usd, s.unpriced));
     v.push(Line::raw(""));
     if let Some(p) = &s.last_prompt {
@@ -410,7 +448,10 @@ fn preview_lines(app: &App, width: u16) -> Vec<Line<'static>> {
                 v.push(Line::from(vec![
                     Span::styled(format!("instance #{} ", i.id), Style::default().bold()),
                     Span::styled(i.harness.label().to_string(), Style::default().fg(harness_color(i.harness)).bold()),
-                    Span::styled(if i.alive { "  live" } else { "  exited" }, Style::default().fg(if i.alive { Color::Green } else { Color::Red })),
+                    Span::styled(
+                        if i.alive { "  live" } else { "  exited" },
+                        Style::default().fg(if i.alive { Color::Green } else { Color::Red }),
+                    ),
                 ]));
                 let mut cmd = i.command.clone();
                 if !i.args.is_empty() {
@@ -419,7 +460,18 @@ fn preview_lines(app: &App, width: u16) -> Vec<Line<'static>> {
                 }
                 v.push(kv("command", truncate(&cmd, 90)));
                 v.push(kv("cwd", fmt_path(&i.cwd, 70)));
-                v.push(kv("process", format!("pid {}  ·  {}x{}  ·  {} viewer{}  ·  started {}", i.pid.map(|p| p.to_string()).unwrap_or("-".into()), i.cols, i.rows, i.attached_clients, if i.attached_clients == 1 { "" } else { "s" }, fmt_ago(chrono::DateTime::from_timestamp(i.spawned_at, 0).unwrap_or(Utc::now())))));
+                v.push(kv(
+                    "process",
+                    format!(
+                        "pid {}  ·  {}x{}  ·  {} viewer{}  ·  started {}",
+                        i.pid.map(|p| p.to_string()).unwrap_or("-".into()),
+                        i.cols,
+                        i.rows,
+                        i.attached_clients,
+                        if i.attached_clients == 1 { "" } else { "s" },
+                        fmt_ago(chrono::DateTime::from_timestamp(i.spawned_at, 0).unwrap_or(Utc::now()))
+                    ),
+                ));
                 if let Some(c) = i.exit_code {
                     v.push(kv("exit", c.to_string()));
                 }
@@ -427,11 +479,16 @@ fn preview_lines(app: &App, width: u16) -> Vec<Line<'static>> {
             v.push(Line::raw(""));
             match app.linked_session(*id) {
                 Some(s) => v.extend(session_lines(app, s)),
-                None => v.push(Line::from(Span::styled("no transcript linked yet (appears after the first prompt)", Style::default().fg(DIM)))),
+                None => {
+                    v.push(Line::from(Span::styled("no transcript linked yet (appears after the first prompt)", Style::default().fg(DIM))))
+                }
             }
             if let Some((lines, _)) = app.screen_previews.get(id) {
                 v.push(Line::raw(""));
-                v.push(Line::from(Span::styled("── screen ".to_string() + &"─".repeat((width as usize).saturating_sub(10)), Style::default().fg(DIM))));
+                v.push(Line::from(Span::styled(
+                    "── screen ".to_string() + &"─".repeat((width as usize).saturating_sub(10)),
+                    Style::default().fg(DIM),
+                )));
                 let mut shown: Vec<&String> = lines.iter().collect();
                 while shown.first().map(|l| l.trim().is_empty()).unwrap_or(false) {
                     shown.remove(0);
@@ -448,7 +505,10 @@ fn preview_lines(app: &App, width: u16) -> Vec<Line<'static>> {
                 Span::styled(format!("batch of {} headless runs", b.members.len()), Style::default().bold()),
                 Span::styled(format!("  {}·{}", b.harness, b.entrypoint), Style::default().fg(harness_color(b.harness))),
             ])];
-            v.push(Line::from(Span::styled("separate sessions launched by one script (Agent SDK / exec); not subagents of an interactive session", Style::default().fg(DIM))));
+            v.push(Line::from(Span::styled(
+                "separate sessions launched by one script (Agent SDK / exec); not subagents of an interactive session",
+                Style::default().fg(DIM),
+            )));
             v.push(kv("cwd", fmt_path(&b.common_cwd, 70)));
             let started = b.started.map(|t| t.with_timezone(&chrono::Local).format("%b %d %H:%M").to_string()).unwrap_or("?".into());
             let span = b.started.zip(b.last_activity).map(|(s, e)| fmt_duration(e - s)).unwrap_or("?".into());
@@ -472,7 +532,14 @@ fn preview_lines(app: &App, width: u16) -> Vec<Line<'static>> {
             v.push(kv("runs", format!("{} working · {} finished · {} tool calls total", b.working, waiting, tools)));
             v.push(kv("model", models.join(", ")));
             v.extend(usage_lines(&b.usage, b.cost_usd, false));
-            v.push(kv("per run", format!("{} tokens · {}", fmt_tokens(b.usage.total() / b.members.len().max(1) as u64), fmt_cost(b.cost_usd / b.members.len().max(1) as f64))));
+            v.push(kv(
+                "per run",
+                format!(
+                    "{} tokens · {}",
+                    fmt_tokens(b.usage.total() / b.members.len().max(1) as u64),
+                    fmt_cost(b.cost_usd / b.members.len().max(1) as f64)
+                ),
+            ));
             v.push(Line::raw(""));
             v.extend(prose_block(app, "prompt template", &b.template, 20));
             v
@@ -495,7 +562,10 @@ fn preview_lines(app: &App, width: u16) -> Vec<Line<'static>> {
             let live = app.sessions.get(sess).map(|s| app.session_live(s)).unwrap_or(false);
             let mut v = vec![];
             v.push(Line::from(vec![
-                Span::styled(if a.kind == AgentKind::Main { "main agent " } else { "subagent " }, Style::default().fg(Color::Magenta).bold()),
+                Span::styled(
+                    if a.kind == AgentKind::Main { "main agent " } else { "subagent " },
+                    Style::default().fg(Color::Magenta).bold(),
+                ),
                 Span::styled(a.label.clone(), Style::default().bold()),
             ]));
             if let Some(t) = &a.agent_type {
@@ -505,7 +575,10 @@ fn preview_lines(app: &App, width: u16) -> Vec<Line<'static>> {
             v.push(state_line(&a.state, live));
             let dur = a.started.zip(a.last_activity).map(|(s, e)| fmt_duration(e - s)).unwrap_or("?".into());
             v.push(kv("time", format!("{} · {}", a.last_activity.map(fmt_ago).unwrap_or("?".into()), dur)));
-            v.push(kv("activity", format!("{} turns · {} tool calls · {} subagents", a.turns.len(), a.tool_call_count(), a.subagent_count())));
+            v.push(kv(
+                "activity",
+                format!("{} turns · {} tool calls · {} subagents", a.turns.len(), a.tool_call_count(), a.subagent_count()),
+            ));
             v.extend(usage_lines(&a.usage, a.cost_usd, false));
             let (ru, rc) = a.usage_recursive();
             if a.subagent_count() > 0 {
@@ -539,19 +612,28 @@ fn preview_lines(app: &App, width: u16) -> Vec<Line<'static>> {
             v
         }
         RowKind::Tool { sess, path, turn, tool } => {
-            let Some(tc) = app.agent_at(sess, path).and_then(|a| a.turns.get(*turn)).and_then(|t| t.tool_calls.get(*tool)) else { return vec![] };
+            let Some(tc) = app.agent_at(sess, path).and_then(|a| a.turns.get(*turn)).and_then(|t| t.tool_calls.get(*tool)) else {
+                return vec![];
+            };
             let (status, color) = match (&tc.result, tc.is_error) {
                 (None, _) => ("running / no result yet", Color::Yellow),
                 (Some(_), true) => ("error", Color::Red),
                 (Some(_), false) => ("ok", Color::Green),
             };
-            let mut v = vec![Line::from(vec![Span::styled(tc.name.clone(), Style::default().fg(Color::Blue).bold()), Span::raw("  "), Span::styled(status, Style::default().fg(color))])];
+            let mut v = vec![Line::from(vec![
+                Span::styled(tc.name.clone(), Style::default().fg(Color::Blue).bold()),
+                Span::raw("  "),
+                Span::styled(status, Style::default().fg(color)),
+            ])];
             v.push(kv("summary", tc.summary.clone()));
             let dur = tc.started.map(|s| fmt_duration(tc.ended.unwrap_or_else(Utc::now) - s)).unwrap_or("?".into());
             v.push(kv("time", format!("{} · {}", tc.started.map(fmt_ago).unwrap_or("?".into()), dur)));
             if let Some(c) = &tc.child_agent {
                 let (u, cost) = c.usage_recursive();
-                v.push(kv("subagent", format!("{} · {} tools · {} tokens · {}", c.label, c.tool_call_count(), fmt_tokens(u.total()), fmt_cost(cost))));
+                v.push(kv(
+                    "subagent",
+                    format!("{} · {} tools · {} tokens · {}", c.label, c.tool_call_count(), fmt_tokens(u.total()), fmt_cost(cost)),
+                ));
             }
             v.push(Line::raw(""));
             v.extend(text_block("input", &tc.input, 40));
@@ -604,8 +686,16 @@ fn draw_spawn(f: &mut Frame, app: &App, area: Rect) {
     let cmd = app.cfg.harness(HARNESSES[form.harness]).command.clone();
     let lines = vec![
         Line::from(hs),
-        Line::from(vec![Span::styled(format!("{:<9}", "cwd"), sel(1)), Span::raw(form.cwd.clone()), Span::styled(if form.field == 1 { "▏" } else { "" }, Style::default().fg(Color::Yellow))]),
-        Line::from(vec![Span::styled(format!("{:<9}", "args"), sel(2)), Span::raw(form.args.clone()), Span::styled(if form.field == 2 { "▏" } else { "" }, Style::default().fg(Color::Yellow))]),
+        Line::from(vec![
+            Span::styled(format!("{:<9}", "cwd"), sel(1)),
+            Span::raw(form.cwd.clone()),
+            Span::styled(if form.field == 1 { "▏" } else { "" }, Style::default().fg(Color::Yellow)),
+        ]),
+        Line::from(vec![
+            Span::styled(format!("{:<9}", "args"), sel(2)),
+            Span::raw(form.args.clone()),
+            Span::styled(if form.field == 2 { "▏" } else { "" }, Style::default().fg(Color::Yellow)),
+        ]),
         Line::raw(""),
         Line::from(Span::styled(format!("runs: {cmd} {}", form.args), Style::default().fg(DIM))),
         Line::raw(""),
@@ -620,21 +710,34 @@ fn draw_confirm(f: &mut Frame, msg: &str, area: Rect) {
     let block = Block::default().borders(Borders::ALL).border_style(Style::default().fg(Color::Red));
     let inner = block.inner(r);
     f.render_widget(block, r);
-    f.render_widget(Paragraph::new(vec![Line::raw(""), Line::from(msg.to_string()).alignment(Alignment::Center)]).wrap(Wrap { trim: true }), inner);
+    f.render_widget(
+        Paragraph::new(vec![Line::raw(""), Line::from(msg.to_string()).alignment(Alignment::Center)]).wrap(Wrap { trim: true }),
+        inner,
+    );
 }
 
 fn draw_help(f: &mut Frame, app: &App, area: Rect) {
     let detach = term::key_spec_display(&app.cfg.detach_key);
     let rows = [
-        ("j/k ↑/↓", "move"), ("h/l ←/→", "collapse / expand (h on a leaf goes to parent)"), ("space", "toggle node"),
-        ("enter", "attach to a live instance · resume an external session · open node"), ("E / C", "expand / collapse whole subtree"),
-        ("J/K PgUp/Dn", "scroll the preview"), ("m", "toggle markdown rendering in the preview"),
-        ("n", "launch a new harness instance"), ("r", "resume selected session in a new instance"),
-        ("x / X", "terminate (SIGHUP) / force kill instance"), ("d", "remove an exited instance"),
-        ("f", "cycle harness filter"), ("a", "show all sessions (not only recent)"), ("/", "search title / cwd / model"),
-        ("R", "rescan transcripts"), ("g / G", "top / bottom"),
-        (&*format!("{detach}"), "detach from an attached instance back to the deck"),
-        ("q", "quit deck (instances keep running)"), ("Q", "quit and shut the daemon down"),
+        ("j/k ↑/↓", "move"),
+        ("h/l ←/→", "collapse / expand (h on a leaf goes to parent)"),
+        ("space", "toggle node"),
+        ("enter", "attach to a live instance · resume an external session · open node"),
+        ("E / C", "expand / collapse whole subtree"),
+        ("J/K PgUp/Dn", "scroll the preview"),
+        ("m", "toggle markdown rendering in the preview"),
+        ("n", "launch a new harness instance"),
+        ("r", "resume selected session in a new instance"),
+        ("x / X", "terminate (SIGHUP) / force kill instance"),
+        ("d", "remove an exited instance"),
+        ("f", "cycle harness filter"),
+        ("a", "show all sessions (not only recent)"),
+        ("/", "search title / cwd / model"),
+        ("R", "rescan transcripts"),
+        ("g / G", "top / bottom"),
+        (&*detach.to_string(), "detach from an attached instance back to the deck"),
+        ("q", "quit deck (instances keep running)"),
+        ("Q", "quit and shut the daemon down"),
     ];
     let h = rows.len() as u16 + 4;
     let r = centered(area, 72, h);
@@ -647,7 +750,10 @@ fn draw_help(f: &mut Frame, app: &App, area: Rect) {
         lines.push(Line::from(vec![Span::styled(format!("  {k:<11}"), Style::default().fg(Color::Cyan).bold()), Span::raw(d.to_string())]));
     }
     lines.push(Line::raw(""));
-    lines.push(Line::from(Span::styled(format!("  config: {}", crate::config::Config::config_dir().join("config.toml").display()), Style::default().fg(DIM))));
+    lines.push(Line::from(Span::styled(
+        format!("  config: {}", crate::config::Config::config_dir().join("config.toml").display()),
+        Style::default().fg(DIM),
+    )));
     f.render_widget(Paragraph::new(lines), inner);
 }
 
@@ -670,7 +776,13 @@ fn draw_attached(f: &mut Frame, app: &mut App, area: Rect) {
     }
     if let Some(s) = &sess {
         spans.push(Span::styled("  │  ", Style::default().fg(DIM)));
-        spans.push(Span::raw(format!("{} · {} tools · {} · {}", truncate(&s.display_title(), 30), s.tool_calls, fmt_tokens(s.usage.total()), fmt_cost(s.cost_usd))));
+        spans.push(Span::raw(format!(
+            "{} · {} tools · {} · {}",
+            truncate(&s.display_title(), 30),
+            s.tool_calls,
+            fmt_tokens(s.usage.total()),
+            fmt_cost(s.cost_usd)
+        )));
         let st = match &s.state {
             SessionState::Working { tool: Some(t) } => format!("  ⟳ {t}"),
             SessionState::Working { tool: None } => "  ⟳ thinking".into(),
@@ -686,6 +798,9 @@ fn draw_attached(f: &mut Frame, app: &mut App, area: Rect) {
     let rw = right.width() as u16;
     if area.width > rw {
         let r = Rect { x: area.x + area.width - rw, y: bar.y, width: rw, height: 1 };
-        f.render_widget(Paragraph::new(Span::styled(right, Style::default().fg(Color::Cyan).bold())).style(Style::default().bg(Color::Rgb(30, 30, 36))), r);
+        f.render_widget(
+            Paragraph::new(Span::styled(right, Style::default().fg(Color::Cyan).bold())).style(Style::default().bg(Color::Rgb(30, 30, 36))),
+            r,
+        );
     }
 }

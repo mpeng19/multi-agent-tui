@@ -29,9 +29,21 @@ pub enum RowKind {
     Session(PathBuf),
     /// A group of headless (SDK / exec) runs launched by the same script.
     Batch(String),
-    Agent { sess: PathBuf, path: Vec<(usize, usize)> },
-    Turn { sess: PathBuf, path: Vec<(usize, usize)>, turn: usize },
-    Tool { sess: PathBuf, path: Vec<(usize, usize)>, turn: usize, tool: usize },
+    Agent {
+        sess: PathBuf,
+        path: Vec<(usize, usize)>,
+    },
+    Turn {
+        sess: PathBuf,
+        path: Vec<(usize, usize)>,
+        turn: usize,
+    },
+    Tool {
+        sess: PathBuf,
+        path: Vec<(usize, usize)>,
+        turn: usize,
+        tool: usize,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -308,7 +320,12 @@ impl App {
             // Split into runs separated by more than an hour.
             let mut runs: Vec<Vec<&SessionSummary>> = vec![];
             for s in members {
-                let gap_ok = runs.last().and_then(|r| r.last()).and_then(|p| p.started.zip(s.started)).map(|(a, b)| (b - a) <= chrono::Duration::hours(1)).unwrap_or(false);
+                let gap_ok = runs
+                    .last()
+                    .and_then(|r| r.last())
+                    .and_then(|p| p.started.zip(s.started))
+                    .map(|(a, b)| (b - a) <= chrono::Duration::hours(1))
+                    .unwrap_or(false);
                 if gap_ok {
                     runs.last_mut().unwrap().push(s);
                 } else {
@@ -358,7 +375,7 @@ impl App {
         }
         let mut items: Vec<(Option<chrono::DateTime<Utc>>, Item)> = singles.into_iter().map(|s| (s.last_activity, Item::S(s))).collect();
         items.extend(batches.values().map(|b| (b.last_activity, Item::B(b.key.clone()))));
-        items.sort_by(|a, b| b.0.cmp(&a.0));
+        items.sort_by_key(|a| std::cmp::Reverse(a.0));
         let limit = if self.show_all { usize::MAX } else { self.cfg.recent_limit };
         for (_, item) in items.into_iter().take(limit) {
             match item {
@@ -379,7 +396,7 @@ impl App {
                     rows.push(Row { key, depth: 0, kind: RowKind::Batch(bkey.clone()), has_children: true, expanded });
                     if expanded {
                         let mut members: Vec<&SessionSummary> = b.members.iter().filter_map(|p| self.sessions.get(p)).collect();
-                        members.sort_by(|a, b| b.last_activity.cmp(&a.last_activity));
+                        members.sort_by_key(|a| std::cmp::Reverse(a.last_activity));
                         for s in members {
                             let key = format!("sess:{}", s.path.display());
                             let has_tree = self.trees.contains_key(&s.path);
@@ -413,14 +430,26 @@ impl App {
         let pkey = path_key(&path);
         let key = format!("agent:{}:{}", sess.display(), pkey);
         let expanded = self.expanded.contains(&key);
-        rows.push(Row { key, depth, kind: RowKind::Agent { sess: sess.clone(), path: path.clone() }, has_children: !agent.turns.is_empty(), expanded });
+        rows.push(Row {
+            key,
+            depth,
+            kind: RowKind::Agent { sess: sess.clone(), path: path.clone() },
+            has_children: !agent.turns.is_empty(),
+            expanded,
+        });
         if !expanded {
             return;
         }
         for (ti, turn) in agent.turns.iter().enumerate() {
             let tkey = format!("turn:{}:{}:{}", sess.display(), pkey, ti);
             let texp = self.expanded.contains(&tkey);
-            rows.push(Row { key: tkey, depth: depth + 1, kind: RowKind::Turn { sess: sess.clone(), path: path.clone(), turn: ti }, has_children: !turn.tool_calls.is_empty(), expanded: texp });
+            rows.push(Row {
+                key: tkey,
+                depth: depth + 1,
+                kind: RowKind::Turn { sess: sess.clone(), path: path.clone(), turn: ti },
+                has_children: !turn.tool_calls.is_empty(),
+                expanded: texp,
+            });
             if !texp {
                 continue;
             }
@@ -428,7 +457,13 @@ impl App {
                 let ckey = format!("tool:{}:{}:{}:{}", sess.display(), pkey, ti, ci);
                 let cexp = self.expanded.contains(&ckey);
                 let has_child = tc.child_agent.is_some();
-                rows.push(Row { key: ckey, depth: depth + 2, kind: RowKind::Tool { sess: sess.clone(), path: path.clone(), turn: ti, tool: ci }, has_children: has_child, expanded: cexp });
+                rows.push(Row {
+                    key: ckey,
+                    depth: depth + 2,
+                    kind: RowKind::Tool { sess: sess.clone(), path: path.clone(), turn: ti, tool: ci },
+                    has_children: has_child,
+                    expanded: cexp,
+                });
                 if cexp && has_child {
                     let mut p2 = path.clone();
                     p2.push((ti, ci));
@@ -529,11 +564,7 @@ impl App {
 
     fn collapse_subtree(&mut self) {
         let Some(row) = self.selected_row().cloned() else { return };
-        let keys: Vec<String> = self.rows[self.selected + 1..]
-            .iter()
-            .take_while(|r| r.depth > row.depth)
-            .map(|r| r.key.clone())
-            .collect();
+        let keys: Vec<String> = self.rows[self.selected + 1..].iter().take_while(|r| r.depth > row.depth).map(|r| r.key.clone()).collect();
         for k in keys {
             self.expanded.remove(&k);
         }
@@ -634,7 +665,16 @@ impl App {
         let (command, args, _) = harness::launch_command(&self.cfg, s.harness, &extra);
         let (rows, cols) = self.term_size_for_attach();
         self.pending_attach = true;
-        self.send(Request::Spawn { harness: s.harness, command, args, cwd: s.cwd.clone(), session_hint: Some(s.id.clone()), rows, cols, name: None });
+        self.send(Request::Spawn {
+            harness: s.harness,
+            command,
+            args,
+            cwd: s.cwd.clone(),
+            session_hint: Some(s.id.clone()),
+            rows,
+            cols,
+            name: None,
+        });
     }
 
     fn selected_instance_id(&self) -> Option<u32> {
@@ -955,7 +995,8 @@ impl App {
             }
             KeyCode::Char('q') => self.should_quit = true,
             KeyCode::Char('Q') => {
-                self.mode = Mode::Confirm { msg: "Shut down the daemon and all managed instances? [y/N]".into(), action: ConfirmAction::Shutdown };
+                self.mode =
+                    Mode::Confirm { msg: "Shut down the daemon and all managed instances? [y/N]".into(), action: ConfirmAction::Shutdown };
             }
             KeyCode::Char('c') if ctrl => self.should_quit = true,
             KeyCode::Char('?') => self.mode = Mode::Help,
@@ -1100,20 +1141,18 @@ impl App {
                     self.move_sel(-3);
                 }
             }
-            MouseEventKind::Down(MouseButton::Left) => {
-                if in_tree {
-                    let idx = self.tree_scroll + (m.row.saturating_sub(self.layout.tree.y)) as usize;
-                    if idx < self.rows.len() {
-                        let double = self.last_click.map(|(i, t)| i == idx && t.elapsed() < Duration::from_millis(450)).unwrap_or(false);
-                        self.selected = idx;
-                        self.preview_scroll = 0;
-                        self.ensure_tree_for_selected();
-                        if double {
-                            self.enter_selected();
-                            self.last_click = None;
-                        } else {
-                            self.last_click = Some((idx, Instant::now()));
-                        }
+            MouseEventKind::Down(MouseButton::Left) if in_tree => {
+                let idx = self.tree_scroll + (m.row.saturating_sub(self.layout.tree.y)) as usize;
+                if idx < self.rows.len() {
+                    let double = self.last_click.map(|(i, t)| i == idx && t.elapsed() < Duration::from_millis(450)).unwrap_or(false);
+                    self.selected = idx;
+                    self.preview_scroll = 0;
+                    self.ensure_tree_for_selected();
+                    if double {
+                        self.enter_selected();
+                        self.last_click = None;
+                    } else {
+                        self.last_click = Some((idx, Instant::now()));
                     }
                 }
             }
@@ -1190,7 +1229,11 @@ fn common_prefix<'a>(paths: impl Iterator<Item = &'a str>) -> String {
     }
     let v = acc.unwrap_or_default();
     let s = v.join("/");
-    if s.is_empty() { "/".into() } else { s }
+    if s.is_empty() {
+        "/".into()
+    } else {
+        s
+    }
 }
 
 fn rect_contains(r: Rect, x: u16, y: u16) -> bool {

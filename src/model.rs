@@ -137,12 +137,7 @@ impl AgentNode {
     }
     /// Number of subagents (recursive).
     pub fn subagent_count(&self) -> usize {
-        self.turns
-            .iter()
-            .flat_map(|t| t.tool_calls.iter())
-            .filter_map(|tc| tc.child_agent.as_ref())
-            .map(|a| 1 + a.subagent_count())
-            .sum()
+        self.turns.iter().flat_map(|t| t.tool_calls.iter()).filter_map(|tc| tc.child_agent.as_ref()).map(|a| 1 + a.subagent_count()).sum()
     }
     /// Usage including all subagents.
     pub fn usage_recursive(&self) -> (Usage, f64) {

@@ -9,7 +9,9 @@ pub const PROTO_VERSION: u32 = 1;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Request {
-    Hello { proto: u32 },
+    Hello {
+        proto: u32,
+    },
     List,
     Spawn {
         harness: HarnessKind,
@@ -22,16 +24,37 @@ pub enum Request {
         /// Optional user-given name
         name: Option<String>,
     },
-    Attach { id: u32, rows: u16, cols: u16 },
-    Detach { id: u32 },
-    Input { id: u32, data: Vec<u8> },
-    Resize { id: u32, rows: u16, cols: u16 },
+    Attach {
+        id: u32,
+        rows: u16,
+        cols: u16,
+    },
+    Detach {
+        id: u32,
+    },
+    Input {
+        id: u32,
+        data: Vec<u8>,
+    },
+    Resize {
+        id: u32,
+        rows: u16,
+        cols: u16,
+    },
     /// Terminate (SIGHUP then SIGTERM); `force` sends SIGKILL.
-    Kill { id: u32, force: bool },
+    Kill {
+        id: u32,
+        force: bool,
+    },
     /// Forget an exited instance.
-    Remove { id: u32 },
+    Remove {
+        id: u32,
+    },
     /// Plain-text snapshot of the last `lines` rows of the screen (for previews).
-    ScreenText { id: u32, lines: u16 },
+    ScreenText {
+        id: u32,
+        lines: u16,
+    },
     Shutdown,
 }
 
@@ -60,16 +83,38 @@ pub struct InstanceInfo {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Event {
-    Hello { proto: u32, pid: u32 },
+    Hello {
+        proto: u32,
+        pid: u32,
+    },
     Instances(Vec<InstanceInfo>),
-    Spawned { id: u32 },
+    Spawned {
+        id: u32,
+    },
     /// Raw PTY output for an attached client.
-    Output { id: u32, data: Vec<u8> },
+    Output {
+        id: u32,
+        data: Vec<u8>,
+    },
     /// Escape-sequence snapshot that reproduces the screen; sent on attach.
-    Snapshot { id: u32, rows: u16, cols: u16, data: Vec<u8> },
-    ScreenText { id: u32, lines: Vec<String>, cursor: (u16, u16) },
-    Exited { id: u32, code: Option<i32> },
-    Error { msg: String },
+    Snapshot {
+        id: u32,
+        rows: u16,
+        cols: u16,
+        data: Vec<u8>,
+    },
+    ScreenText {
+        id: u32,
+        lines: Vec<String>,
+        cursor: (u16, u16),
+    },
+    Exited {
+        id: u32,
+        code: Option<i32>,
+    },
+    Error {
+        msg: String,
+    },
 }
 
 pub fn write_frame<W: Write, T: Serialize>(w: &mut W, msg: &T) -> std::io::Result<()> {

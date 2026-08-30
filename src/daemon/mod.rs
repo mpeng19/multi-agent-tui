@@ -151,13 +151,8 @@ pub fn run(cfg: &Config) -> Result<()> {
 }
 
 fn client_loop(st: Shared, cid: ClientId, mut stream: UnixStream) {
-    loop {
-        let req: Request = match read_frame(&mut stream) {
-            Ok(r) => r,
-            Err(_) => break,
-        };
-        let stop = handle(&st, cid, req);
-        if stop {
+    while let Ok(req) = read_frame::<_, Request>(&mut stream) {
+        if handle(&st, cid, req) {
             break;
         }
     }
@@ -263,7 +258,8 @@ fn handle(st: &Shared, cid: ClientId, req: Request) -> bool {
                 let screen = inst.parser.screen();
                 let (rows, _) = screen.size();
                 let start = rows.saturating_sub(lines);
-                let out: Vec<String> = (start..rows).map(|r| screen.contents_between(r, 0, r, screen.size().1).trim_end().to_string()).collect();
+                let out: Vec<String> =
+                    (start..rows).map(|r| screen.contents_between(r, 0, r, screen.size().1).trim_end().to_string()).collect();
                 Event::ScreenText { id, lines: out, cursor: screen.cursor_position() }
             });
             if let Some(ev) = ev {
@@ -369,14 +365,7 @@ fn spawn(
         }
         s.instances.insert(
             id,
-            Instance {
-                info,
-                master: pair.master,
-                writer,
-                killer,
-                parser: vt100::Parser::new(rows, cols, scrollback),
-                attached: vec![],
-            },
+            Instance { info, master: pair.master, writer, killer, parser: vt100::Parser::new(rows, cols, scrollback), attached: vec![] },
         );
         (id, scrollback)
     };

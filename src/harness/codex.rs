@@ -86,7 +86,7 @@ pub fn parse(path: &Path) -> Result<ParsedSession> {
     }
 
     for v in &lines {
-        let ts = v.get("timestamp").and_then(|t| parse_ts(t));
+        let ts = v.get("timestamp").and_then(parse_ts);
         if let Some(t) = ts {
             if started.is_none() {
                 started = Some(t);
@@ -102,7 +102,7 @@ pub fn parse(path: &Path) -> Result<ParsedSession> {
                 if let Some(c) = str_of(payload, "cwd") {
                     cwd = c.to_string();
                 }
-                if let Some(t) = payload.get("timestamp").and_then(|t| parse_ts(t)) {
+                if let Some(t) = payload.get("timestamp").and_then(parse_ts) {
                     started = Some(t);
                 }
                 if let Some(o) = str_of(payload, "originator") {
@@ -152,7 +152,15 @@ pub fn parse(path: &Path) -> Result<ParsedSession> {
                     } else if role == "assistant" {
                         messages += 1;
                         if agent.turns.is_empty() {
-                            agent.turns.push(Turn { prompt: "(no prompt)".into(), started: ts, ended: ts, tool_calls: vec![], assistant_text: String::new(), usage: Usage::default(), cost_usd: 0.0 });
+                            agent.turns.push(Turn {
+                                prompt: "(no prompt)".into(),
+                                started: ts,
+                                ended: ts,
+                                tool_calls: vec![],
+                                assistant_text: String::new(),
+                                usage: Usage::default(),
+                                cost_usd: 0.0,
+                            });
                         }
                         let t = agent.turns.last_mut().unwrap();
                         if !text.trim().is_empty() {
@@ -164,11 +172,13 @@ pub fn parse(path: &Path) -> Result<ParsedSession> {
                 }
                 Some("function_call") | Some("custom_tool_call") | Some("local_shell_call") | Some("web_search_call") => {
                     let call_id = str_of(payload, "call_id").or(str_of(payload, "id")).unwrap_or("").to_string();
-                    let mut name = str_of(payload, "name").unwrap_or(match str_of(payload, "type") {
-                        Some("local_shell_call") => "shell",
-                        Some("web_search_call") => "web_search",
-                        _ => "tool",
-                    }).to_string();
+                    let mut name = str_of(payload, "name")
+                        .unwrap_or(match str_of(payload, "type") {
+                            Some("local_shell_call") => "shell",
+                            Some("web_search_call") => "web_search",
+                            _ => "tool",
+                        })
+                        .to_string();
                     let input: Value = if let Some(a) = str_of(payload, "arguments") {
                         serde_json::from_str(a).unwrap_or(Value::String(a.to_string()))
                     } else if let Some(i) = payload.get("input") {
@@ -182,7 +192,15 @@ pub fn parse(path: &Path) -> Result<ParsedSession> {
                         name = "shell".into();
                     }
                     if agent.turns.is_empty() {
-                        agent.turns.push(Turn { prompt: "(no prompt)".into(), started: ts, ended: ts, tool_calls: vec![], assistant_text: String::new(), usage: Usage::default(), cost_usd: 0.0 });
+                        agent.turns.push(Turn {
+                            prompt: "(no prompt)".into(),
+                            started: ts,
+                            ended: ts,
+                            tool_calls: vec![],
+                            assistant_text: String::new(),
+                            usage: Usage::default(),
+                            cost_usd: 0.0,
+                        });
                     }
                     let ti = agent.turns.len() - 1;
                     let t = agent.turns.last_mut().unwrap();
@@ -302,15 +320,24 @@ mod tests {
     #[test]
     fn parses_rollout() {
         let body = concat!(
-            r#"{"timestamp":"2026-07-09T00:55:13.242Z","type":"session_meta","payload":{"id":"019f445f-224b-70a2-ba0e-a20332c5f851","timestamp":"2026-07-09T00:55:13.227Z","cwd":"/tmp/proj","originator":"codex_cli_rs","cli_version":"0.42.0","instructions":null}}"#, "\n",
-            r#"{"timestamp":"2026-07-09T00:55:13.242Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>\n<cwd>/tmp/proj</cwd>\n</environment_context>"}]}}"#, "\n",
-            r#"{"timestamp":"2026-07-09T00:55:14.000Z","type":"turn_context","payload":{"cwd":"/tmp/proj","model":"gpt-5-codex","effort":"medium"}}"#, "\n",
-            r#"{"timestamp":"2026-07-09T00:55:14.100Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"fix the failing test"}]}}"#, "\n",
-            r#"{"timestamp":"2026-07-09T00:55:16.000Z","type":"response_item","payload":{"type":"function_call","name":"shell","arguments":"{\"command\":[\"bash\",\"-lc\",\"cargo test\"]}","call_id":"call_1"}}"#, "\n",
-            r#"{"timestamp":"2026-07-09T00:55:19.000Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_1","output":"{\"output\":\"test result: FAILED\",\"metadata\":{\"exit_code\":101}}"}}"#, "\n",
-            r#"{"timestamp":"2026-07-09T00:55:20.000Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":5000,"cached_input_tokens":4000,"output_tokens":300,"reasoning_output_tokens":100,"total_tokens":5300},"last_token_usage":{"input_tokens":5000,"cached_input_tokens":4000,"output_tokens":300,"reasoning_output_tokens":100,"total_tokens":5300}}}}"#, "\n",
-            r#"{"timestamp":"2026-07-09T00:55:21.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Fixed the test."}]}}"#, "\n",
-            r#"{"timestamp":"2026-07-09T00:55:21.500Z","type":"event_msg","payload":{"type":"task_complete","last_agent_message":"Fixed the test."}}"#, "\n",
+            r#"{"timestamp":"2026-07-09T00:55:13.242Z","type":"session_meta","payload":{"id":"019f445f-224b-70a2-ba0e-a20332c5f851","timestamp":"2026-07-09T00:55:13.227Z","cwd":"/tmp/proj","originator":"codex_cli_rs","cli_version":"0.42.0","instructions":null}}"#,
+            "\n",
+            r#"{"timestamp":"2026-07-09T00:55:13.242Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>\n<cwd>/tmp/proj</cwd>\n</environment_context>"}]}}"#,
+            "\n",
+            r#"{"timestamp":"2026-07-09T00:55:14.000Z","type":"turn_context","payload":{"cwd":"/tmp/proj","model":"gpt-5-codex","effort":"medium"}}"#,
+            "\n",
+            r#"{"timestamp":"2026-07-09T00:55:14.100Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"fix the failing test"}]}}"#,
+            "\n",
+            r#"{"timestamp":"2026-07-09T00:55:16.000Z","type":"response_item","payload":{"type":"function_call","name":"shell","arguments":"{\"command\":[\"bash\",\"-lc\",\"cargo test\"]}","call_id":"call_1"}}"#,
+            "\n",
+            r#"{"timestamp":"2026-07-09T00:55:19.000Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_1","output":"{\"output\":\"test result: FAILED\",\"metadata\":{\"exit_code\":101}}"}}"#,
+            "\n",
+            r#"{"timestamp":"2026-07-09T00:55:20.000Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":5000,"cached_input_tokens":4000,"output_tokens":300,"reasoning_output_tokens":100,"total_tokens":5300},"last_token_usage":{"input_tokens":5000,"cached_input_tokens":4000,"output_tokens":300,"reasoning_output_tokens":100,"total_tokens":5300}}}}"#,
+            "\n",
+            r#"{"timestamp":"2026-07-09T00:55:21.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Fixed the test."}]}}"#,
+            "\n",
+            r#"{"timestamp":"2026-07-09T00:55:21.500Z","type":"event_msg","payload":{"type":"task_complete","last_agent_message":"Fixed the test."}}"#,
+            "\n",
         );
         let p = tmp("rollout.jsonl", body);
         let parsed = parse(&p).unwrap();
