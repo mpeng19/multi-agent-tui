@@ -27,11 +27,23 @@ pub fn discover(cfg: &Config, out: &mut Vec<Discovered>) {
             for f in files.flatten() {
                 let p = f.path();
                 if p.extension().map(|e| e == "jsonl").unwrap_or(false) && p.is_file() {
-                    if let Some((size, mtime)) = file_meta(&p) {
+                    if let Some((mut size, mut mtime)) = file_meta(&p) {
                         // Skip empty stubs.
-                        if size > 0 {
-                            out.push(Discovered { kind: HarnessKind::Claude, path: p, size, mtime });
+                        if size == 0 {
+                            continue;
                         }
+                        // Subagent transcripts live next to the session; fold them into
+                        // the change signature so a working subagent refreshes the tree.
+                        let sub = p.with_extension("").join("subagents");
+                        if let Ok(rd) = std::fs::read_dir(&sub) {
+                            for e in rd.flatten() {
+                                if let Some((sz, mt)) = file_meta(&e.path()) {
+                                    size += sz;
+                                    mtime = mtime.max(mt);
+                                }
+                            }
+                        }
+                        out.push(Discovered { kind: HarnessKind::Claude, path: p, size, mtime });
                     }
                 }
             }

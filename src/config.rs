@@ -79,11 +79,18 @@ impl Config {
         let _ = std::fs::create_dir_all(&d);
         d
     }
+    /// Unix sockets are limited to ~104 bytes on macOS, so keep this short.
     pub fn socket_path() -> PathBuf {
         if let Ok(p) = std::env::var("AGENTDECK_SOCK") {
             return PathBuf::from(p);
         }
-        Self::data_dir().join("agentdeck.sock")
+        let user = std::env::var("USER").unwrap_or_else(|_| "user".into());
+        let dir = PathBuf::from(format!("/tmp/agentdeck-{user}"));
+        if std::fs::create_dir_all(&dir).is_ok() {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+        }
+        dir.join("default.sock")
     }
     pub fn db_path() -> PathBuf {
         Self::data_dir().join("agentdeck.db")

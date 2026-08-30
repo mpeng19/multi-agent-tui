@@ -62,6 +62,16 @@ pub fn launch_command(cfg: &Config, kind: HarnessKind, extra: &[String]) -> (Str
     (hc.command.clone(), args, hint)
 }
 
+/// Extra args to resume an existing session in a new instance.
+pub fn resume_args(kind: HarnessKind, s: &SessionSummary) -> Option<Vec<String>> {
+    match kind {
+        HarnessKind::Claude => Some(vec!["--resume".into(), s.id.clone()]),
+        HarnessKind::Codex => Some(vec!["resume".into(), s.id.clone()]),
+        HarnessKind::Pi => Some(vec!["--session".into(), s.path.to_string_lossy().to_string()]),
+        HarnessKind::Custom => None,
+    }
+}
+
 // ---------------------------------------------------------------------------
 // shared helpers
 // ---------------------------------------------------------------------------
