@@ -329,8 +329,10 @@ fn spawn(
     cmd.env("AGENTDECK", "1");
     // When the daemon itself was started from inside a harness (e.g. a Claude Code session),
     // the child would inherit "nested session" markers and stop persisting transcripts.
-    for var in ["CLAUDE_CODE_CHILD_SESSION", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SSE_PORT", "CLAUDE_CODE_PARENT_SESSION_ID"] {
-        cmd.env_remove(var);
+    for (k, _) in std::env::vars() {
+        if k.starts_with("CLAUDE_CODE_") || matches!(k.as_str(), "CLAUDECODE" | "CLAUDE_PID" | "AI_AGENT") {
+            cmd.env_remove(&k);
+        }
     }
     let mut child = pair.slave.spawn_command(cmd).with_context(|| format!("exec {command}"))?;
     drop(pair.slave);
