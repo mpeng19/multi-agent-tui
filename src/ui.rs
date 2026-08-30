@@ -82,8 +82,12 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect) {
         spans.push(Span::styled("  all", Style::default().fg(DIM)));
     }
     let right = match (&app.daemon, &app.daemon_error) {
+        (Some(_), _) if app.daemon_stale.is_some() => Span::styled(
+            format!("daemon ● stale build {} — Q restarts it ", app.daemon_stale.as_deref().unwrap_or("")),
+            Style::default().fg(Color::Yellow),
+        ),
         (Some(_), _) => Span::styled("daemon ● ", Style::default().fg(Color::Green)),
-        (None, Some(e)) => Span::styled(format!("daemon ✕ {} ", truncate(e, 40)), Style::default().fg(Color::Red)),
+        (None, Some(e)) => Span::styled(format!("daemon ✕ {} ", truncate(e, 70)), Style::default().fg(Color::Red)),
         (None, None) => Span::styled("daemon … ", Style::default().fg(DIM)),
     };
     let left = Line::from(spans);

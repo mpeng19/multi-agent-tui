@@ -5,12 +5,16 @@ use crate::model::HarnessKind;
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
 
-pub const PROTO_VERSION: u32 = 1;
+/// Bump whenever any message shape changes; the deck restarts daemons that don't match.
+pub const PROTO_VERSION: u32 = 2;
+/// Build identity (version + git describe); a daemon from another build is restarted when idle.
+pub const BUILD_VERSION: &str = env!("AGENTDECK_VERSION");
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Request {
     Hello {
         proto: u32,
+        version: String,
     },
     List,
     Spawn {
@@ -86,6 +90,7 @@ pub enum Event {
     Hello {
         proto: u32,
         pid: u32,
+        version: String,
     },
     Instances(Vec<InstanceInfo>),
     Spawned {

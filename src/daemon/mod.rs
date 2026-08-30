@@ -165,7 +165,7 @@ fn handle(st: &Shared, cid: ClientId, req: Request) -> bool {
     match req {
         Request::Hello { .. } => {
             let mut s = st.lock().unwrap();
-            let ev = Event::Hello { proto: PROTO_VERSION, pid: std::process::id() };
+            let ev = Event::Hello { proto: PROTO_VERSION, pid: std::process::id(), version: BUILD_VERSION.to_string() };
             s.send(cid, &ev);
             let ev = Event::Instances(s.infos());
             s.send(cid, &ev);

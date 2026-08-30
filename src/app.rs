@@ -1,6 +1,6 @@
 //! Application state and event handling for the deck TUI.
 
-use crate::client::DaemonClient;
+use crate::client::{DaemonClient, DaemonInfo};
 use crate::config::Config;
 use crate::daemon::proto::{Event as DEvent, InstanceInfo, Request};
 use crate::harness;
@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 pub enum AppEvent {
     Input(CEvent),
     Daemon(DEvent),
-    DaemonClosed,
+    DaemonClosed(String),
     Scan(ScanEvent),
     Tick,
 }
@@ -108,6 +108,8 @@ pub struct SpawnForm {
 
 pub enum ConfirmAction {
     Kill(u32, bool),
+    /// Stop the (stale) daemon and start one from this binary.
+    RestartDaemon,
     /// Wipe transcripts from disk; optionally also forget an exited instance.
     DeleteSessions(Vec<PathBuf>, Option<u32>),
     Shutdown,
@@ -132,6 +134,9 @@ pub struct App {
     pub cfg: Config,
     pub daemon: Option<DaemonClient>,
     pub daemon_error: Option<String>,
+    /// Version of a running daemon that was built from a different binary.
+    pub daemon_stale: Option<String>,
+    pub tx: Sender<AppEvent>,
     pub instances: Vec<InstanceInfo>,
     pub sessions: BTreeMap<PathBuf, SessionSummary>,
     pub trees: HashMap<PathBuf, AgentNode>,
@@ -164,12 +169,21 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(cfg: Config, scan_tx: Sender<ScanCmd>, daemon: Option<DaemonClient>, daemon_error: Option<String>, size: (u16, u16)) -> App {
+    pub fn new(
+        cfg: Config,
+        scan_tx: Sender<ScanCmd>,
+        tx: Sender<AppEvent>,
+        daemon: Option<DaemonClient>,
+        daemon_error: Option<String>,
+        size: (u16, u16),
+    ) -> App {
         let markdown = cfg.markdown;
         App {
             cfg,
             daemon,
             daemon_error,
+            daemon_stale: None,
+            tx,
             instances: vec![],
             sessions: BTreeMap::new(),
             trees: HashMap::new(),
@@ -200,6 +214,36 @@ impl App {
             batches: HashMap::new(),
             start_cwd: std::env::current_dir().map(|p| p.to_string_lossy().to_string()).unwrap_or_default(),
         }
+    }
+
+    /// Take over the handshake result: instance list and staleness.
+    pub fn apply_daemon_info(&mut self, info: Option<DaemonInfo>) {
+        if let Some(info) = info {
+            self.instances = info.instances.clone();
+            self.daemon_stale = if info.is_stale() { Some(info.version.clone()) } else { None };
+            self.rows_dirty = true;
+        }
+    }
+
+    /// Stop the current daemon and connect to a fresh one built from this binary.
+    pub fn restart_daemon(&mut self) {
+        let res = match self.daemon.take() {
+            Some(d) => d.shutdown_and_wait(),
+            None => DaemonClient::force_shutdown(),
+        };
+        if let Err(e) = res {
+            self.status(format!("daemon restart: {e:#}"));
+        }
+        self.instances.clear();
+        self.screen_previews.clear();
+        let (daemon, err, info) = connect_daemon(&self.tx);
+        self.daemon = daemon;
+        self.daemon_error = err;
+        self.apply_daemon_info(info);
+        if self.daemon.is_some() {
+            self.status("daemon restarted");
+        }
+        self.rows_dirty = true;
     }
 
     pub fn status(&mut self, msg: impl Into<String>) {
@@ -876,9 +920,9 @@ impl App {
             AppEvent::Tick => self.on_tick(),
             AppEvent::Scan(e) => self.on_scan(e),
             AppEvent::Daemon(e) => self.on_daemon(e),
-            AppEvent::DaemonClosed => {
+            AppEvent::DaemonClosed(why) => {
                 self.daemon = None;
-                self.daemon_error = Some("daemon connection closed".into());
+                self.daemon_error = Some(why);
                 self.instances.clear();
                 if matches!(self.mode, Mode::Attached) {
                     self.detach();
@@ -1098,6 +1142,7 @@ impl App {
                         self.send(Request::Kill { id, force });
                         self.status(format!("sent {} to #{id}", if force { "SIGKILL" } else { "SIGHUP" }));
                     }
+                    ConfirmAction::RestartDaemon => self.restart_daemon(),
                     ConfirmAction::DeleteSessions(paths, inst) => self.delete_sessions(paths, inst),
                     ConfirmAction::Shutdown => {
                         self.send(Request::Shutdown);
@@ -1183,8 +1228,23 @@ impl App {
             }
             KeyCode::Char('q') => self.should_quit = true,
             KeyCode::Char('Q') => {
-                self.mode =
-                    Mode::Confirm { msg: "Shut down the daemon and all managed instances? [y/N]".into(), action: ConfirmAction::Shutdown };
+                let live = self.instances.iter().filter(|i| i.alive).count();
+                if self.daemon.is_none() || self.daemon_stale.is_some() {
+                    let msg = match &self.daemon_stale {
+                        Some(v) => format!(
+                            "Restart the daemon? It is build {v}, this deck is {}. {live} live instance{} will be terminated. [y/N]",
+                            crate::daemon::proto::BUILD_VERSION,
+                            if live == 1 { "" } else { "s" }
+                        ),
+                        None => "Reconnect / restart the daemon? [y/N]".to_string(),
+                    };
+                    self.mode = Mode::Confirm { msg, action: ConfirmAction::RestartDaemon };
+                } else {
+                    self.mode = Mode::Confirm {
+                        msg: format!("Shut down the daemon and its {live} live instance{}? [y/N]", if live == 1 { "" } else { "s" }),
+                        action: ConfirmAction::Shutdown,
+                    };
+                }
             }
             KeyCode::Char('c') if ctrl => self.should_quit = true,
             KeyCode::Char('?') => self.mode = Mode::Help,
@@ -1416,6 +1476,28 @@ fn collect_keys(sess: &PathBuf, path: &[(usize, usize)], a: &AgentNode, out: &mu
 
 pub fn path_key(path: &[(usize, usize)]) -> String {
     path.iter().map(|(t, c)| format!("{t}.{c}")).collect::<Vec<_>>().join("/")
+}
+
+/// Connect to the daemon; a stale daemon with no live instances is restarted transparently.
+pub fn connect_daemon(tx: &Sender<AppEvent>) -> (Option<DaemonClient>, Option<String>, Option<DaemonInfo>) {
+    for attempt in 0..2 {
+        match DaemonClient::connect(tx.clone(), AppEvent::Daemon, AppEvent::DaemonClosed) {
+            Ok((client, info)) => {
+                if attempt == 0 && info.is_stale() && !info.has_live_instances() {
+                    // Nothing running there: swap it for one built from this binary.
+                    let _ = client.shutdown_and_wait();
+                    continue;
+                }
+                return (Some(client), None, Some(info));
+            }
+            Err(e) => {
+                let msg = format!("{e:#}");
+                let msg = if msg.contains("handshake") { "daemon is an older build — press Q to restart it".to_string() } else { msg };
+                return (None, Some(msg), None);
+            }
+        }
+    }
+    (None, Some("daemon restart failed".into()), None)
 }
 
 /// Longest common directory prefix of a set of paths.

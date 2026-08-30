@@ -75,6 +75,7 @@ agentdeck sessions -n 20  # recent sessions across all harnesses
 agentdeck show 7f4c603c   # print the agent tree of one session
 agentdeck stats --days 7  # tokens + cost per harness
 agentdeck daemon --stop   # stop the daemon (terminates managed instances)
+agentdeck daemon --restart # replace a daemon left over from an older build
 ```
 
 ### tmux popup binding
@@ -161,6 +162,9 @@ Environment: `AGENTDECK_SOCK` overrides the daemon socket path (`/tmp/agentdeck-
                                                ~/.pi/agent/sessions/**.jsonl
 ```
 
+- The daemon outlives the deck. After upgrading agentdeck, the deck restarts an idle daemon
+  from the old build by itself; if that daemon still has live instances it says so in the header
+  and `Q` (or `agentdeck daemon --restart`) restarts it once you're ready to lose them.
 - Instances launched through the deck are linked to their transcript deterministically where
   the harness allows it (Claude Code: `--session-id`), otherwise by cwd + start time.
 - Costs are computed from the token counts with a built-in price table (Anthropic first-party

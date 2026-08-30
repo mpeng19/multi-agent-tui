@@ -46,6 +46,9 @@ enum Cmd {
         /// Ask a running daemon to shut down (terminates managed instances).
         #[arg(long)]
         stop: bool,
+        /// Stop the running daemon (if any) and start one from this binary.
+        #[arg(long)]
+        restart: bool,
     },
     /// Launch a new harness instance in the daemon (claude | codex | pi | custom).
     New {
@@ -91,8 +94,10 @@ fn main() -> Result<()> {
     match cli.cmd {
         None | Some(Cmd::Tui) => run_tui(cfg),
         Some(Cmd::Popup { width, height }) => run_popup(cfg, &width, &height),
-        Some(Cmd::Daemon { stop }) => {
-            if stop {
+        Some(Cmd::Daemon { stop, restart }) => {
+            if restart {
+                cmd_daemon_restart()
+            } else if stop {
                 let _ = DaemonClient::oneshot(&Request::Shutdown, |_| true);
                 println!("shutdown sent");
                 Ok(())
@@ -149,11 +154,7 @@ fn run_tui(cfg: Config) -> Result<()> {
     use ratatui::Terminal;
 
     let (tx, rx) = mpsc::channel::<AppEvent>();
-    let daemon_res = DaemonClient::connect(tx.clone(), AppEvent::Daemon, || AppEvent::DaemonClosed);
-    let (daemon, daemon_error) = match daemon_res {
-        Ok(d) => (Some(d), None),
-        Err(e) => (None, Some(format!("{e:#}"))),
-    };
+    let (daemon, daemon_error, daemon_info) = app::connect_daemon(&tx);
     let scan_tx = scan::start(cfg.clone(), tx.clone(), AppEvent::Scan);
 
     enable_raw_mode()?;
@@ -191,7 +192,8 @@ fn run_tui(cfg: Config) -> Result<()> {
         })?;
     }
 
-    let mut app = App::new(cfg, scan_tx, daemon, daemon_error, (size.width, size.height));
+    let mut app = App::new(cfg, scan_tx, tx.clone(), daemon, daemon_error, (size.width, size.height));
+    app.apply_daemon_info(daemon_info);
     if let Some(id) = std::env::var("AGENTDECK_ATTACH").ok().and_then(|v| v.parse::<u32>().ok()) {
         app.attach_when_listed = Some(id);
     }
@@ -256,6 +258,29 @@ fn cmd_new(cfg: &Config, harness: &str, cwd: Option<String>, attach: bool, args:
             _ => {}
         }
     }
+    Ok(())
+}
+
+fn cmd_daemon_restart() -> Result<()> {
+    let (tx, _rx) = mpsc::channel::<AppEvent>();
+    match DaemonClient::connect(tx, AppEvent::Daemon, AppEvent::DaemonClosed) {
+        Ok((client, info)) => {
+            let live = info.instances.iter().filter(|i| i.alive).count();
+            client.shutdown_and_wait()?;
+            println!(
+                "stopped daemon {} (pid {}, {live} live instance{} terminated)",
+                info.version,
+                info.pid,
+                if live == 1 { "" } else { "s" }
+            );
+        }
+        Err(e) => {
+            println!("could not talk to the running daemon ({e:#}); forcing it to stop");
+            DaemonClient::force_shutdown()?;
+        }
+    }
+    daemon::ensure_running()?;
+    println!("started daemon {}", daemon::proto::BUILD_VERSION);
     Ok(())
 }
 
