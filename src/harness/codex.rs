@@ -282,3 +282,50 @@ pub fn parse(path: &Path) -> Result<ParsedSession> {
     };
     Ok(ParsedSession { summary, root: Some(agent) })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp(name: &str, body: &str) -> PathBuf {
+        let p = std::env::temp_dir().join(format!("agentdeck-test-{}-{name}", std::process::id()));
+        std::fs::write(&p, body).unwrap();
+        p
+    }
+
+    #[test]
+    fn parses_rollout() {
+        let body = concat!(
+            r#"{"timestamp":"2026-07-09T00:55:13.242Z","type":"session_meta","payload":{"id":"019f445f-224b-70a2-ba0e-a20332c5f851","timestamp":"2026-07-09T00:55:13.227Z","cwd":"/tmp/proj","originator":"codex_cli_rs","cli_version":"0.42.0","instructions":null}}"#, "\n",
+            r#"{"timestamp":"2026-07-09T00:55:13.242Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>\n<cwd>/tmp/proj</cwd>\n</environment_context>"}]}}"#, "\n",
+            r#"{"timestamp":"2026-07-09T00:55:14.000Z","type":"turn_context","payload":{"cwd":"/tmp/proj","model":"gpt-5-codex","effort":"medium"}}"#, "\n",
+            r#"{"timestamp":"2026-07-09T00:55:14.100Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"fix the failing test"}]}}"#, "\n",
+            r#"{"timestamp":"2026-07-09T00:55:16.000Z","type":"response_item","payload":{"type":"function_call","name":"shell","arguments":"{\"command\":[\"bash\",\"-lc\",\"cargo test\"]}","call_id":"call_1"}}"#, "\n",
+            r#"{"timestamp":"2026-07-09T00:55:19.000Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_1","output":"{\"output\":\"test result: FAILED\",\"metadata\":{\"exit_code\":101}}"}}"#, "\n",
+            r#"{"timestamp":"2026-07-09T00:55:20.000Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":5000,"cached_input_tokens":4000,"output_tokens":300,"reasoning_output_tokens":100,"total_tokens":5300},"last_token_usage":{"input_tokens":5000,"cached_input_tokens":4000,"output_tokens":300,"reasoning_output_tokens":100,"total_tokens":5300}}}}"#, "\n",
+            r#"{"timestamp":"2026-07-09T00:55:21.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Fixed the test."}]}}"#, "\n",
+            r#"{"timestamp":"2026-07-09T00:55:21.500Z","type":"event_msg","payload":{"type":"task_complete","last_agent_message":"Fixed the test."}}"#, "\n",
+        );
+        let p = tmp("rollout.jsonl", body);
+        let parsed = parse(&p).unwrap();
+        let s = &parsed.summary;
+        assert_eq!(s.id, "019f445f-224b-70a2-ba0e-a20332c5f851");
+        assert_eq!(s.cwd, "/tmp/proj");
+        assert_eq!(s.model.as_deref(), Some("gpt-5-codex"));
+        assert_eq!(s.turns, 1);
+        assert_eq!(s.tool_calls, 1);
+        assert_eq!(s.usage.input, 1000);
+        assert_eq!(s.usage.cache_read, 4000);
+        assert_eq!(s.usage.output, 300);
+        assert!(s.cost_usd > 0.0);
+        assert_eq!(s.state, SessionState::WaitingForUser);
+        let root = parsed.root.unwrap();
+        let tc = &root.turns[0].tool_calls[0];
+        assert_eq!(tc.name, "shell");
+        assert_eq!(tc.summary, "bash -lc cargo test");
+        assert!(tc.is_error);
+        assert_eq!(tc.result.as_deref(), Some("test result: FAILED"));
+        assert_eq!(root.turns[0].assistant_text, "Fixed the test.");
+        let _ = std::fs::remove_file(p);
+    }
+}

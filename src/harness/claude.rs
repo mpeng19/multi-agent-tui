@@ -149,7 +149,14 @@ impl AgentBuilder {
                     return;
                 }
                 // Skip local command echoes and interruption markers.
-                if text.starts_with("<local-command") || text.starts_with("<command-name>") {
+                if text.starts_with("<local-command") || text.starts_with("<command-name>") || text.starts_with("[Request interrupted") {
+                    if text.starts_with("[Request interrupted") {
+                        // Mark the current turn as cut short.
+                        if let Some(t) = self.agent.turns.last_mut() {
+                            t.ended = ts.or(t.ended);
+                        }
+                        self.last_was_text = true;
+                    }
                     return;
                 }
                 self.agent.turns.push(Turn {

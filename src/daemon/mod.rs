@@ -327,6 +327,11 @@ fn spawn(
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
     cmd.env("AGENTDECK", "1");
+    // When the daemon itself was started from inside a harness (e.g. a Claude Code session),
+    // the child would inherit "nested session" markers and stop persisting transcripts.
+    for var in ["CLAUDE_CODE_CHILD_SESSION", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SSE_PORT", "CLAUDE_CODE_PARENT_SESSION_ID"] {
+        cmd.env_remove(var);
+    }
     let mut child = pair.slave.spawn_command(cmd).with_context(|| format!("exec {command}"))?;
     drop(pair.slave);
     let pid = child.process_id();

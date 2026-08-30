@@ -231,3 +231,44 @@ pub fn parse(path: &Path) -> Result<ParsedSession> {
     };
     Ok(ParsedSession { summary, root: Some(agent) })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_session() {
+        let body = concat!(
+            r#"{"type":"session","version":3,"id":"abc123","timestamp":"2026-08-01T10:00:00.000Z","cwd":"/tmp/pi"}"#, "\n",
+            r#"{"type":"model_change","id":"m1","parentId":null,"timestamp":"2026-08-01T10:00:00.100Z","provider":"anthropic","modelId":"claude-sonnet-4-5"}"#, "\n",
+            r#"{"type":"message","id":"u1","parentId":"m1","timestamp":"2026-08-01T10:00:01.000Z","message":{"role":"user","content":"list files"}}"#, "\n",
+            r#"{"type":"message","id":"a1","parentId":"u1","timestamp":"2026-08-01T10:00:03.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Listing."},{"type":"toolCall","id":"tc1","name":"bash","arguments":{"command":"ls -la"}}],"provider":"anthropic","model":"claude-sonnet-4-5","usage":{"input":100,"output":20,"cacheRead":50,"cacheWrite":10,"totalTokens":180,"cost":{"input":0.0003,"output":0.0003,"cacheRead":0.0000015,"cacheWrite":0.0000375,"total":0.001}},"stopReason":"toolUse"}}"#, "\n",
+            r#"{"type":"message","id":"t1","parentId":"a1","timestamp":"2026-08-01T10:00:04.000Z","message":{"role":"toolResult","toolCallId":"tc1","toolName":"bash","content":[{"type":"text","text":"a.txt\nb.txt"}],"isError":false}}"#, "\n",
+            r#"{"type":"message","id":"a2","parentId":"t1","timestamp":"2026-08-01T10:00:06.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Two files."}],"provider":"anthropic","model":"claude-sonnet-4-5","usage":{"input":150,"output":10,"cacheRead":0,"cacheWrite":0,"totalTokens":160,"cost":{"total":0.0005}},"stopReason":"stop"}}"#, "\n",
+            r#"{"type":"session_info","id":"i1","parentId":"a2","timestamp":"2026-08-01T10:00:07.000Z","name":"List files"}"#, "\n",
+        );
+        let p = std::env::temp_dir().join(format!("agentdeck-test-{}-pi.jsonl", std::process::id()));
+        std::fs::write(&p, body).unwrap();
+        let parsed = parse(&p).unwrap();
+        let s = &parsed.summary;
+        assert_eq!(s.id, "abc123");
+        assert_eq!(s.cwd, "/tmp/pi");
+        assert_eq!(s.title.as_deref(), Some("List files"));
+        assert_eq!(s.model.as_deref(), Some("claude-sonnet-4-5"));
+        assert_eq!(s.turns, 1);
+        assert_eq!(s.tool_calls, 1);
+        assert_eq!(s.usage.input, 250);
+        assert_eq!(s.usage.cache_read, 50);
+        assert_eq!(s.usage.cache_write, 10);
+        assert_eq!(s.usage.output, 30);
+        assert!((s.cost_usd - 0.0015).abs() < 1e-9);
+        assert_eq!(s.state, SessionState::WaitingForUser);
+        let root = parsed.root.unwrap();
+        let tc = &root.turns[0].tool_calls[0];
+        assert_eq!(tc.name, "bash");
+        assert_eq!(tc.summary, "ls -la");
+        assert_eq!(tc.result.as_deref(), Some("a.txt\nb.txt"));
+        assert_eq!(root.turns[0].assistant_text, "Two files.");
+        let _ = std::fs::remove_file(p);
+    }
+}

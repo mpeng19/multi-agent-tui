@@ -1,0 +1,165 @@
+# agentdeck
+
+A fast popup TUI for managing coding-agent harnesses — **Claude Code**, **Codex**, **PI** (and any
+custom command) — both *across* instances and *inside* one: every session is shown as a tree of
+`agent → turn → tool call`, with subagents nested under the tool call that spawned them.
+
+```
+ agentdeck  2 live instances · 114 sessions (3 active) · $57 last 24h                       daemon ●
+┌ agents ────────────────────────────────────────────┐┌ preview ─────────────────────────────────────┐
+│▾ ● #2 claude Multi-agent popup TUI      $14.28 9s  ││instance #2 claude  live                       │
+│  ▾ ◆ main                    122 tools · 35.8M · $39││command    claude --session-id 7f4c…           │
+│    ▸ › Ok the goal of this is to…    6 tools · 7m22s││state      working · running Bash              │
+│    ▾ › it should work for pdf…      18 tools · 18m40s││tokens     in 252  cache r 34.0M  w 1.5M  out …│
+│        ✓ Bash: cargo build 2>&1 | tail          2s  ││cost       $39.99                              │
+│        ✓ Agent: Write LaTeX→Unicode math converter  ││                                               │
+│          ↳ Write LaTeX→Unicode math…  31 tools · $4 ││last prompt                                    │
+│  ○ #1 custom /tmp                              now  ││  it should work for pdf …                     │
+│▸ · codex  Fix flaky integration test    $0.42 2h ago││── screen ─────────────────────────────────────│
+└────────────────────────────────────────────────────┘└───────────────────────────────────────────────┘
+ enter attach/open  n new  r resume  x kill  space toggle  f filter  / search  ? help  q quit
+```
+
+## Features
+
+- **Multi-harness**: reads Claude Code (`~/.claude/projects`), Codex (`~/.codex/sessions`) and PI
+  (`~/.pi/agent/sessions`) transcripts. Adding a harness is one parser module.
+- **Managed instances**: launch harnesses from the deck (`n`) or the CLI (`agentdeck new claude`).
+  They run in PTYs owned by a small daemon, so they keep running when the popup closes.
+- **Attach in-TUI**: `enter` on a live instance renders the harness inside the deck (full
+  terminal emulation, keys/paste/mouse forwarded). `Ctrl-\` returns to the deck.
+- **Preview before you click**: selecting anything shows a summary — state (working / waiting
+  for input), model, cwd, duration, turns, tool calls, tokens (input / cache read / cache write /
+  output), cost, last prompt, last reply — plus a live peek at the instance's screen.
+- **Tree**: instance/session → agent → turn → tool call; subagents nest under the `Agent` call
+  that spawned them, with their own usage and cost rolled up.
+- **Persistent records**: a SQLite database (`~/Library/Application Support/agentdeck/agentdeck.db`
+  on macOS, `~/.local/share/agentdeck` on Linux) keeps a shortened record of every session:
+  cost, token usage by category, turns, tool calls, subagents, title, cwd, timestamps.
+  `agentdeck stats` aggregates it; `agentdeck sessions` lists it.
+- **Fast**: Rust, incremental parsing (only changed transcripts are re-read, ~1 ms per MB),
+  cached summaries for an instant first paint, background threads for everything I/O.
+
+## Install
+
+```sh
+cargo install --path .
+```
+
+## Use
+
+```sh
+agentdeck                 # open the deck
+agentdeck popup           # inside tmux: open as a display-popup (else same as above)
+agentdeck new claude      # launch Claude Code in the current dir, managed by the daemon
+agentdeck new codex --cwd ~/proj -- --model gpt-5-codex
+agentdeck new custom -- -c 'htop'
+agentdeck ls              # managed instances
+agentdeck kill 2          # SIGHUP an instance (--force for SIGKILL)
+agentdeck sessions -n 20  # recent sessions across all harnesses
+agentdeck show 7f4c603c   # print the agent tree of one session
+agentdeck stats --days 7  # tokens + cost per harness
+agentdeck daemon --stop   # stop the daemon (terminates managed instances)
+```
+
+### tmux popup binding
+
+```tmux
+bind-key a display-popup -E -w 92% -h 88% -d '#{pane_current_path}' "agentdeck tui"
+```
+
+or simply bind `agentdeck popup`. The deck is a regular full-screen TUI, so it also works in a
+split, a floating window in Zellij/WezTerm, or a plain terminal tab.
+
+### Keys
+
+| key | action |
+|---|---|
+| `j/k` `↑/↓` | move |
+| `h/l` `←/→` | collapse / expand (`h` on a leaf jumps to its parent) |
+| `space` | toggle node |
+| `enter` | attach to a live instance / open node |
+| `E` / `C` | expand / collapse the whole subtree |
+| `n` | launch a new instance (harness, cwd, extra args) |
+| `r` | resume the selected session in a new instance (`claude --resume`, `codex resume`, `pi --session`) |
+| `x` / `X` | terminate (SIGHUP) / force kill the selected instance |
+| `d` | remove an exited instance from the list |
+| `f` | cycle harness filter · `a` show all sessions · `/` search |
+| `tab` | focus the preview pane (`j/k` scroll) |
+| `R` | rescan transcripts |
+| `Ctrl-\` | detach from an attached instance (configurable) |
+| `q` / `Q` | quit (instances keep running) / quit and stop the daemon |
+
+Mouse: click selects, double-click opens/attaches, wheel scrolls.
+
+## Configuration
+
+`~/.config/agentdeck/config.toml` (all keys optional):
+
+```toml
+recent_limit = 60          # sessions shown in the deck (a shows all)
+live_window_secs = 120     # a transcript touched within this window counts as active
+detach_key = "ctrl-\\"     # or "ctrl-]", "ctrl-q", "f12", ...
+scrollback = 5000
+
+[claude]
+command = "claude"
+args = []                  # e.g. ["--model", "opus"]
+session_roots = []         # extra transcript dirs to scan
+
+[codex]
+command = "codex"
+
+[pi]
+command = "pi"
+
+[custom]
+command = "/bin/zsh"
+
+# Per-model prices in USD per 1M tokens (override or add models)
+[pricing."claude-opus-5"]
+input = 5.0
+output = 25.0
+cache_read = 0.5           # defaults to 10% of input
+cache_write = 6.25         # defaults to 125% of input
+```
+
+Environment: `AGENTDECK_SOCK` overrides the daemon socket path (`/tmp/agentdeck-$USER/default.sock`),
+`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `PI_CODING_AGENT_DIR` are honoured for transcript discovery.
+
+## How it works
+
+```
+┌────────────┐  unix socket   ┌──────────────┐   pty    ┌──────────┐
+│ agentdeck  │◀──────────────▶│   daemon     │◀────────▶│  claude  │
+│ (popup TUI)│  attach/input  │ vt100 screens│          │  codex…  │
+└─────┬──────┘  output/list   └──────────────┘          └────┬─────┘
+      │ scan (1 s, stat-only; reparse on change)             │ writes
+      ▼                                                      ▼
+  SQLite records  ◀──────────────────────────  ~/.claude/projects/**.jsonl
+                                               ~/.codex/sessions/**.jsonl
+                                               ~/.pi/agent/sessions/**.jsonl
+```
+
+- Instances launched through the deck are linked to their transcript deterministically where
+  the harness allows it (Claude Code: `--session-id`), otherwise by cwd + start time.
+- Costs are computed from the token counts with a built-in price table (Anthropic first-party
+  rates incl. cache read/write multipliers; OpenAI rates for Codex). PI records its own cost,
+  which is used as-is. Unknown models show a `?` and can be added in the config.
+- Sessions that were *not* started through the deck are still listed with their full tree and
+  usage; they just can't be attached (use `r` to resume them in a managed instance).
+
+## Layout
+
+```
+src/main.rs        CLI + TUI event loop
+src/app.rs         deck state, tree rows, key/mouse handling
+src/ui.rs          rendering (tree, preview, popups, attached terminal)
+src/term.rs        vt100 → ratatui rendering, key encoding for the PTY
+src/scan.rs        transcript discovery + incremental parsing thread
+src/harness/       per-harness adapters: claude.rs, codex.rs, pi.rs
+src/daemon/        PTY-hosting daemon + wire protocol
+src/store.rs       SQLite persistence
+src/pricing.rs     model price table
+src/model.rs       shared data model
+```
