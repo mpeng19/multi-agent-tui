@@ -228,6 +228,8 @@ pub fn parse(path: &Path) -> Result<ParsedSession> {
         state: agent.state.clone(),
         file_size: size,
         file_mtime: mtime,
+        entrypoint: None,
+        first_prompt: agent.turns.first().map(|t| t.prompt.clone()),
     };
     Ok(ParsedSession { summary, root: Some(agent) })
 }

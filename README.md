@@ -33,6 +33,9 @@ custom command) — both *across* instances and *inside* one: every session is s
   output), cost, last prompt, last reply — plus a live peek at the instance's screen.
 - **Tree**: instance/session → agent → turn → tool call; subagents nest under the `Agent` call
   that spawned them, with their own usage and cost rolled up.
+- **Batches**: headless runs (Claude Agent SDK, `claude -p`, `codex exec`) launched by one script
+  are folded into a single `⚙ claude·sdk-py ×37` row — expand it to see each run and its tree.
+  Grouping is by harness + entrypoint + prompt template, split at gaps of more than an hour.
 - **Persistent records**: a SQLite database (`~/Library/Application Support/agentdeck/agentdeck.db`
   on macOS, `~/.local/share/agentdeck` on Linux) keeps a shortened record of every session:
   cost, token usage by category, turns, tool calls, subagents, title, cwd, timestamps.

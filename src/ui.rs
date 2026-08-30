@@ -164,9 +164,24 @@ fn row_line(app: &App, row: &Row, width: u16, selected: bool) -> Line<'static> {
             spans.push(Span::raw(" "));
             if let Some(s) = sess {
                 spans.push(Span::styled(s.harness.label().to_string(), Style::default().fg(harness_color(s.harness))));
+                if s.is_headless() {
+                    spans.push(Span::styled(format!("·{}", s.entrypoint.as_deref().unwrap_or("sdk")), Style::default().fg(DIM)));
+                }
                 spans.push(Span::raw(" "));
                 spans.push(Span::raw(s.display_title()));
                 right = format!("{} {}", fmt_cost(s.cost_usd), s.last_activity.map(fmt_ago).unwrap_or_default());
+            }
+        }
+        RowKind::Batch(key) => {
+            if let Some(b) = app.batches.get(key) {
+                let glyph = if b.working > 0 { Span::styled("●", Style::default().fg(Color::Green)) } else { Span::styled("⚙", Style::default().fg(DIM)) };
+                spans.push(glyph);
+                spans.push(Span::raw(" "));
+                spans.push(Span::styled(b.harness.label().to_string(), Style::default().fg(harness_color(b.harness))));
+                spans.push(Span::styled(format!("·{}", b.entrypoint), Style::default().fg(DIM)));
+                spans.push(Span::styled(format!(" ×{} ", b.members.len()), Style::default().fg(Color::Yellow).bold()));
+                spans.push(Span::raw(first_line(&b.template, 60)));
+                right = format!("{} {}", fmt_cost(b.cost_usd), b.last_activity.map(fmt_ago).unwrap_or_default());
             }
         }
         RowKind::Agent { sess, path } => {
@@ -345,7 +360,7 @@ fn text_block(title: &str, text: &str, max_lines: usize) -> Vec<Line<'static>> {
 fn session_lines(app: &App, s: &SessionSummary) -> Vec<Line<'static>> {
     let mut v = vec![];
     v.push(Line::from(Span::styled(s.display_title(), Style::default().bold())));
-    v.push(kv("harness", format!("{}  ·  {}", s.harness, s.model.as_deref().unwrap_or("?"))));
+    v.push(kv("harness", format!("{}  ·  {}{}", s.harness, s.model.as_deref().unwrap_or("?"), match s.entrypoint.as_deref() { Some(e) => format!("  ·  via {e}"), None => String::new() })));
     v.push(state_line(&s.state, app.session_live(s)));
     v.push(kv("cwd", fmt_path(&s.cwd, 70)));
     v.push(kv("session", s.id.clone()));
@@ -407,6 +422,41 @@ fn preview_lines(app: &App, width: u16) -> Vec<Line<'static>> {
                     v.push(Line::from(Span::styled(truncate(l, width as usize), Style::default().fg(Color::Gray))));
                 }
             }
+            v
+        }
+        RowKind::Batch(key) => {
+            let Some(b) = app.batches.get(key) else { return vec![] };
+            let mut v = vec![Line::from(vec![
+                Span::styled(format!("batch of {} headless runs", b.members.len()), Style::default().bold()),
+                Span::styled(format!("  {}·{}", b.harness, b.entrypoint), Style::default().fg(harness_color(b.harness))),
+            ])];
+            v.push(Line::from(Span::styled("separate sessions launched by one script (Agent SDK / exec); not subagents of an interactive session", Style::default().fg(DIM))));
+            v.push(kv("cwd", fmt_path(&b.common_cwd, 70)));
+            let started = b.started.map(|t| t.with_timezone(&chrono::Local).format("%b %d %H:%M").to_string()).unwrap_or("?".into());
+            let span = b.started.zip(b.last_activity).map(|(s, e)| fmt_duration(e - s)).unwrap_or("?".into());
+            v.push(kv("time", format!("{started} · last {} · spanned {span}", b.last_activity.map(fmt_ago).unwrap_or("?".into()))));
+            let mut waiting = 0;
+            let mut tools = 0;
+            let mut models: Vec<String> = vec![];
+            for p in &b.members {
+                if let Some(s) = app.sessions.get(p) {
+                    if matches!(s.state, SessionState::WaitingForUser) {
+                        waiting += 1;
+                    }
+                    tools += s.tool_calls;
+                    if let Some(m) = &s.model {
+                        if !models.contains(m) {
+                            models.push(m.clone());
+                        }
+                    }
+                }
+            }
+            v.push(kv("runs", format!("{} working · {} finished · {} tool calls total", b.working, waiting, tools)));
+            v.push(kv("model", models.join(", ")));
+            v.extend(usage_lines(&b.usage, b.cost_usd, false));
+            v.push(kv("per run", format!("{} tokens · {}", fmt_tokens(b.usage.total() / b.members.len().max(1) as u64), fmt_cost(b.cost_usd / b.members.len().max(1) as f64))));
+            v.push(Line::raw(""));
+            v.extend(text_block("prompt template", &b.template, 16));
             v
         }
         RowKind::Session(p) => match app.sessions.get(p) {

@@ -276,6 +276,7 @@ pub fn parse(path: &Path) -> Result<ParsedSession> {
     let mut title: Option<String> = None;
     let mut summary_title: Option<String> = None;
     let mut last_prompt: Option<String> = None;
+    let mut entrypoint: Option<String> = None;
     let mut main = AgentBuilder::new("main".into(), AgentKind::Main, "main".into());
     let mut sidechains: HashMap<String, AgentBuilder> = HashMap::new();
     let mut sidechain_order: Vec<String> = vec![];
@@ -289,6 +290,11 @@ pub fn parse(path: &Path) -> Result<ParsedSession> {
         if let Some(s) = str_of(v, "sessionId") {
             if !s.is_empty() {
                 session_id = s.to_string();
+            }
+        }
+        if entrypoint.is_none() {
+            if let Some(e) = str_of(v, "entrypoint") {
+                entrypoint = Some(e.to_string());
             }
         }
         match str_of(v, "type") {
@@ -436,6 +442,8 @@ pub fn parse(path: &Path) -> Result<ParsedSession> {
         state: root.state.clone(),
         file_size: size,
         file_mtime: mtime,
+        entrypoint,
+        first_prompt: root.turns.first().map(|t| t.prompt.clone()),
     };
     Ok(ParsedSession { summary, root: Some(root) })
 }

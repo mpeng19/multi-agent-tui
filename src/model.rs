@@ -191,6 +191,9 @@ pub struct SessionSummary {
     pub state: SessionState,
     pub file_size: u64,
     pub file_mtime: i64,
+    /// How the harness was started: "cli", "sdk-py", "sdk-ts", "codex_exec", ...
+    pub entrypoint: Option<String>,
+    pub first_prompt: Option<String>,
 }
 
 impl SessionSummary {
@@ -200,10 +203,27 @@ impl SessionSummary {
                 return t.trim().to_string();
             }
         }
-        if let Some(p) = &self.last_prompt {
+        if let Some(p) = self.first_prompt.as_ref().or(self.last_prompt.as_ref()) {
             return first_line(p, 60);
         }
         short_id(&self.id)
+    }
+    /// Programmatic (non-interactive) run: Agent SDK, `claude -p`, `codex exec`, ...
+    pub fn is_headless(&self) -> bool {
+        match self.entrypoint.as_deref() {
+            Some(e) => e.starts_with("sdk") || e.contains("exec") || e == "print",
+            None => false,
+        }
+    }
+    /// Key used to group headless runs that came from the same script: same harness,
+    /// entrypoint and prompt template (first 48 normalised chars of the first prompt).
+    pub fn batch_key(&self) -> Option<String> {
+        if !self.is_headless() {
+            return None;
+        }
+        let p = self.first_prompt.as_ref().or(self.last_prompt.as_ref())?;
+        let norm: String = p.split_whitespace().collect::<Vec<_>>().join(" ").to_ascii_lowercase().chars().take(48).collect();
+        Some(format!("{}|{}|{}", self.harness, self.entrypoint.as_deref().unwrap_or(""), norm))
     }
     pub fn duration(&self) -> Option<chrono::Duration> {
         Some(self.last_activity? - self.started?)

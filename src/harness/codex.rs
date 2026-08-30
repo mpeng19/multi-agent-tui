@@ -53,6 +53,7 @@ pub fn parse(path: &Path) -> Result<ParsedSession> {
     let mut started: Option<DateTime<Utc>> = None;
     let mut last: Option<DateTime<Utc>> = None;
     let mut subagent_parent: Option<String> = None;
+    let mut entrypoint: Option<String> = None;
     let mut agent = AgentNode {
         id: "main".into(),
         kind: AgentKind::Main,
@@ -103,6 +104,9 @@ pub fn parse(path: &Path) -> Result<ParsedSession> {
                 }
                 if let Some(t) = payload.get("timestamp").and_then(|t| parse_ts(t)) {
                     started = Some(t);
+                }
+                if let Some(o) = str_of(payload, "originator") {
+                    entrypoint = Some(o.to_string());
                 }
                 if let Some(src) = payload.get("source") {
                     // {"subagent": {"thread_spawn": {"parent_thread_id": ...}}} or similar
@@ -279,6 +283,8 @@ pub fn parse(path: &Path) -> Result<ParsedSession> {
         state: agent.state.clone(),
         file_size: size,
         file_mtime: mtime,
+        entrypoint,
+        first_prompt: agent.turns.first().map(|t| t.prompt.clone()),
     };
     Ok(ParsedSession { summary, root: Some(agent) })
 }

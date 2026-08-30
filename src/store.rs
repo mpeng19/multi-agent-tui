@@ -11,6 +11,9 @@ pub struct Store {
     conn: Connection,
 }
 
+/// Bump when parsers change what a summary contains; cached summaries are then re-parsed once.
+const CACHE_VERSION: i64 = 2;
+
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS sessions (
     path            TEXT PRIMARY KEY,
@@ -91,19 +94,29 @@ impl Store {
         let conn = Connection::open(path)?;
         conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=2000;")?;
         conn.execute_batch(SCHEMA)?;
+        // Additive migrations; ignore "duplicate column" on databases that already have them.
+        for col in ["entrypoint TEXT", "first_prompt TEXT"] {
+            let _ = conn.execute(&format!("ALTER TABLE sessions ADD COLUMN {col}"), []);
+        }
+        let ver: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap_or(0);
+        if ver != CACHE_VERSION {
+            // Invalidate the summary cache (records are rebuilt from the transcripts on the next scan).
+            conn.execute("DELETE FROM sessions", [])?;
+            conn.execute_batch(&format!("PRAGMA user_version = {CACHE_VERSION}"))?;
+        }
         Ok(Store { conn })
     }
 
     pub fn upsert_session(&self, s: &SessionSummary) -> Result<()> {
         self.conn.execute(
-            r#"INSERT INTO sessions (path,id,harness,cwd,title,model,started,last_activity,input_tokens,cache_read,cache_write,cache_write_1h,output_tokens,cost_usd,unpriced,turns,messages,tool_calls,subagents,last_prompt,last_assistant,state,file_size,file_mtime,updated_at)
-               VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25)
+            r#"INSERT INTO sessions (path,id,harness,cwd,title,model,started,last_activity,input_tokens,cache_read,cache_write,cache_write_1h,output_tokens,cost_usd,unpriced,turns,messages,tool_calls,subagents,last_prompt,last_assistant,state,file_size,file_mtime,updated_at,entrypoint,first_prompt)
+               VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27)
                ON CONFLICT(path) DO UPDATE SET id=excluded.id, harness=excluded.harness, cwd=excluded.cwd, title=excluded.title, model=excluded.model,
                  started=excluded.started, last_activity=excluded.last_activity, input_tokens=excluded.input_tokens, cache_read=excluded.cache_read,
                  cache_write=excluded.cache_write, cache_write_1h=excluded.cache_write_1h, output_tokens=excluded.output_tokens, cost_usd=excluded.cost_usd,
                  unpriced=excluded.unpriced, turns=excluded.turns, messages=excluded.messages, tool_calls=excluded.tool_calls, subagents=excluded.subagents,
                  last_prompt=excluded.last_prompt, last_assistant=excluded.last_assistant, state=excluded.state, file_size=excluded.file_size,
-                 file_mtime=excluded.file_mtime, updated_at=excluded.updated_at"#,
+                 file_mtime=excluded.file_mtime, updated_at=excluded.updated_at, entrypoint=excluded.entrypoint, first_prompt=excluded.first_prompt"#,
             params![
                 s.path.to_string_lossy(),
                 s.id,
@@ -130,6 +143,8 @@ impl Store {
                 s.file_size as i64,
                 s.file_mtime,
                 Utc::now().timestamp(),
+                s.entrypoint,
+                s.first_prompt.as_deref().map(|p| clamp(p, 500)),
             ],
         )?;
         Ok(())
@@ -163,10 +178,12 @@ impl Store {
             state: state_from_str(&row.get::<_, String>(21)?),
             file_size: row.get::<_, i64>(22)? as u64,
             file_mtime: row.get(23)?,
+            entrypoint: row.get(24)?,
+            first_prompt: row.get(25)?,
         })
     }
 
-    const COLS: &'static str = "path,id,harness,cwd,title,model,started,last_activity,input_tokens,cache_read,cache_write,cache_write_1h,output_tokens,cost_usd,unpriced,turns,messages,tool_calls,subagents,last_prompt,last_assistant,state,file_size,file_mtime";
+    const COLS: &'static str = "path,id,harness,cwd,title,model,started,last_activity,input_tokens,cache_read,cache_write,cache_write_1h,output_tokens,cost_usd,unpriced,turns,messages,tool_calls,subagents,last_prompt,last_assistant,state,file_size,file_mtime,entrypoint,first_prompt";
 
     pub fn all_sessions(&self) -> Result<Vec<SessionSummary>> {
         let mut st = self.conn.prepare(&format!("SELECT {} FROM sessions ORDER BY last_activity DESC", Self::COLS))?;

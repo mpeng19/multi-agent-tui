@@ -27,6 +27,8 @@ pub enum AppEvent {
 pub enum RowKind {
     Instance(u32),
     Session(PathBuf),
+    /// A group of headless (SDK / exec) runs launched by the same script.
+    Batch(String),
     Agent { sess: PathBuf, path: Vec<(usize, usize)> },
     Turn { sess: PathBuf, path: Vec<(usize, usize)>, turn: usize },
     Tool { sess: PathBuf, path: Vec<(usize, usize)>, turn: usize, tool: usize },
@@ -44,6 +46,22 @@ pub struct Row {
 pub struct Attached {
     pub id: u32,
     pub parser: vt100::Parser,
+}
+
+/// Headless runs grouped by script (harness + entrypoint + prompt template, split at time gaps).
+#[derive(Clone, Debug)]
+pub struct Batch {
+    pub key: String,
+    pub harness: HarnessKind,
+    pub entrypoint: String,
+    pub members: Vec<PathBuf>,
+    pub started: Option<chrono::DateTime<Utc>>,
+    pub last_activity: Option<chrono::DateTime<Utc>>,
+    pub usage: Usage,
+    pub cost_usd: f64,
+    pub working: usize,
+    pub template: String,
+    pub common_cwd: String,
 }
 
 pub const HARNESSES: [HarnessKind; 4] = [HarnessKind::Claude, HarnessKind::Codex, HarnessKind::Pi, HarnessKind::Custom];
@@ -114,6 +132,7 @@ pub struct App {
     pub scan_info: (usize, usize, u128),
     pub links: HashMap<u32, PathBuf>,
     pub start_cwd: String,
+    pub batches: HashMap<String, Batch>,
 }
 
 impl App {
@@ -149,6 +168,7 @@ impl App {
             last_click: None,
             scan_info: (0, 0, 0),
             links: HashMap::new(),
+            batches: HashMap::new(),
             start_cwd: std::env::current_dir().map(|p| p.to_string_lossy().to_string()).unwrap_or_default(),
         }
     }
@@ -274,27 +294,112 @@ impl App {
             }
         }
 
-        let mut sess: Vec<&SessionSummary> = self.sessions.values().filter(|s| self.session_visible(s)).collect();
-        sess.sort_by(|a, b| b.last_activity.cmp(&a.last_activity));
-        let limit = if self.show_all { usize::MAX } else { self.cfg.recent_limit };
-        let mut n = 0;
-        for s in sess {
+        // Sessions not owned by an instance: interactive ones stand alone, headless runs
+        // that share a script are folded into a batch row.
+        let mut singles: Vec<&SessionSummary> = vec![];
+        let mut by_key: HashMap<String, Vec<&SessionSummary>> = HashMap::new();
+        for s in self.sessions.values().filter(|s| self.session_visible(s)) {
             if self.instance_for_session(&s.path).is_some() {
                 continue;
             }
-            if n >= limit {
-                break;
-            }
-            n += 1;
-            let key = format!("sess:{}", s.path.display());
-            let has_tree = self.trees.contains_key(&s.path);
-            let expanded = self.expanded.contains(&key);
-            rows.push(Row { key, depth: 0, kind: RowKind::Session(s.path.clone()), has_children: true, expanded });
-            if expanded && has_tree {
-                let p = s.path.clone();
-                self.push_agent(&mut rows, &p, vec![], 1);
+            match s.batch_key() {
+                Some(k) => by_key.entry(k).or_default().push(s),
+                None => singles.push(s),
             }
         }
+        let mut batches: HashMap<String, Batch> = HashMap::new();
+        for (key, mut members) in by_key {
+            members.sort_by_key(|s| s.started);
+            // Split into runs separated by more than an hour.
+            let mut runs: Vec<Vec<&SessionSummary>> = vec![];
+            for s in members {
+                let gap_ok = runs.last().and_then(|r| r.last()).and_then(|p| p.started.zip(s.started)).map(|(a, b)| (b - a) <= chrono::Duration::hours(1)).unwrap_or(false);
+                if gap_ok {
+                    runs.last_mut().unwrap().push(s);
+                } else {
+                    runs.push(vec![s]);
+                }
+            }
+            for run in runs {
+                if run.len() == 1 {
+                    singles.push(run[0]);
+                    continue;
+                }
+                let first = run[0];
+                let bkey = format!("{key}@{}", first.started.map(|t| t.timestamp()).unwrap_or(0));
+                let mut usage = Usage::default();
+                let mut cost = 0.0;
+                let mut working = 0;
+                let mut last: Option<chrono::DateTime<Utc>> = None;
+                for s in &run {
+                    usage.add(&s.usage);
+                    cost += s.cost_usd;
+                    if matches!(s.state, SessionState::Working { .. }) && self.session_live(s) {
+                        working += 1;
+                    }
+                    last = last.max(s.last_activity);
+                }
+                batches.insert(
+                    bkey.clone(),
+                    Batch {
+                        key: bkey,
+                        harness: first.harness,
+                        entrypoint: first.entrypoint.clone().unwrap_or_default(),
+                        members: run.iter().map(|s| s.path.clone()).collect(),
+                        started: first.started,
+                        last_activity: last,
+                        usage,
+                        cost_usd: cost,
+                        working,
+                        template: first.first_prompt.clone().or(first.last_prompt.clone()).unwrap_or_default(),
+                        common_cwd: common_prefix(run.iter().map(|s| s.cwd.as_str())),
+                    },
+                );
+            }
+        }
+        enum Item<'a> {
+            S(&'a SessionSummary),
+            B(String),
+        }
+        let mut items: Vec<(Option<chrono::DateTime<Utc>>, Item)> = singles.into_iter().map(|s| (s.last_activity, Item::S(s))).collect();
+        items.extend(batches.values().map(|b| (b.last_activity, Item::B(b.key.clone()))));
+        items.sort_by(|a, b| b.0.cmp(&a.0));
+        let limit = if self.show_all { usize::MAX } else { self.cfg.recent_limit };
+        for (_, item) in items.into_iter().take(limit) {
+            match item {
+                Item::S(s) => {
+                    let key = format!("sess:{}", s.path.display());
+                    let has_tree = self.trees.contains_key(&s.path);
+                    let expanded = self.expanded.contains(&key);
+                    rows.push(Row { key, depth: 0, kind: RowKind::Session(s.path.clone()), has_children: true, expanded });
+                    if expanded && has_tree {
+                        let p = s.path.clone();
+                        self.push_agent(&mut rows, &p, vec![], 1);
+                    }
+                }
+                Item::B(bkey) => {
+                    let b = &batches[&bkey];
+                    let key = format!("batch:{bkey}");
+                    let expanded = self.expanded.contains(&key);
+                    rows.push(Row { key, depth: 0, kind: RowKind::Batch(bkey.clone()), has_children: true, expanded });
+                    if expanded {
+                        let mut members: Vec<&SessionSummary> = b.members.iter().filter_map(|p| self.sessions.get(p)).collect();
+                        members.sort_by(|a, b| b.last_activity.cmp(&a.last_activity));
+                        for s in members {
+                            let key = format!("sess:{}", s.path.display());
+                            let has_tree = self.trees.contains_key(&s.path);
+                            let expanded = self.expanded.contains(&key);
+                            rows.push(Row { key, depth: 1, kind: RowKind::Session(s.path.clone()), has_children: true, expanded });
+                            if expanded && has_tree {
+                                let p = s.path.clone();
+                                self.push_agent(&mut rows, &p, vec![], 2);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        self.batches = batches;
 
         self.rows = rows;
         self.rows_dirty = false;
@@ -343,6 +448,7 @@ impl App {
         match &row.kind {
             RowKind::Instance(id) => self.links.get(id).cloned(),
             RowKind::Session(p) => Some(p.clone()),
+            RowKind::Batch(_) => None,
             RowKind::Agent { sess, .. } | RowKind::Turn { sess, .. } | RowKind::Tool { sess, .. } => Some(sess.clone()),
         }
     }
@@ -412,7 +518,7 @@ impl App {
             return;
         }
         let prefix_path = match &row.kind {
-            RowKind::Instance(_) | RowKind::Session(_) => vec![],
+            RowKind::Instance(_) | RowKind::Session(_) | RowKind::Batch(_) => vec![],
             RowKind::Agent { path, .. } | RowKind::Turn { path, .. } | RowKind::Tool { path, .. } => path.clone(),
         };
         self.expanded.insert(row.key.clone());
@@ -541,6 +647,7 @@ impl App {
         match &row.kind {
             RowKind::Instance(id) => Some(*id),
             RowKind::Session(p) => self.instance_for_session(p),
+            RowKind::Batch(_) => None,
             RowKind::Agent { sess, .. } | RowKind::Turn { sess, .. } | RowKind::Tool { sess, .. } => self.instance_for_session(sess),
         }
     }
@@ -1062,6 +1169,21 @@ fn collect_keys(sess: &PathBuf, path: &[(usize, usize)], a: &AgentNode, out: &mu
 
 pub fn path_key(path: &[(usize, usize)]) -> String {
     path.iter().map(|(t, c)| format!("{t}.{c}")).collect::<Vec<_>>().join("/")
+}
+
+/// Longest common directory prefix of a set of paths.
+fn common_prefix<'a>(paths: impl Iterator<Item = &'a str>) -> String {
+    let mut acc: Option<Vec<&str>> = None;
+    for p in paths {
+        let parts: Vec<&str> = p.split('/').collect();
+        acc = Some(match acc {
+            None => parts,
+            Some(a) => a.iter().zip(parts.iter()).take_while(|(x, y)| x == y).map(|(x, _)| *x).collect(),
+        });
+    }
+    let v = acc.unwrap_or_default();
+    let s = v.join("/");
+    if s.is_empty() { "/".into() } else { s }
 }
 
 fn rect_contains(r: Rect, x: u16, y: u16) -> bool {
