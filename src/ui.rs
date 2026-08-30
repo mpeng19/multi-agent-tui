@@ -1,6 +1,6 @@
 //! Drawing: the deck (tree + preview), popups, and the attached terminal.
 
-use crate::app::{App, Mode, Row, RowKind, HARNESSES};
+use crate::app::{overlay_rect, App, AttachView, Mode, Row, RowKind, HARNESSES};
 use crate::daemon::proto::InstanceInfo;
 use crate::md;
 use crate::model::*;
@@ -28,8 +28,10 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     let area = f.area();
     app.size = (area.width, area.height);
     if let Mode::Attached = app.mode {
-        draw_attached(f, app, area);
-        return;
+        if app.attached.as_ref().map(|a| a.view == AttachView::Full).unwrap_or(true) {
+            draw_attached(f, app, area);
+            return;
+        }
     }
     let chunks = Layout::default()
         .direction(Direction::Vertical)
@@ -44,6 +46,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     draw_preview(f, app, body[1]);
     draw_footer(f, app, chunks[2]);
     match &app.mode {
+        Mode::Attached => draw_overlay(f, app, area),
         Mode::Spawn(_) => draw_spawn(f, app, area),
         Mode::Confirm { msg, .. } => draw_confirm(f, msg, area),
         Mode::Help => draw_help(f, app, area),
@@ -735,7 +738,9 @@ fn draw_help(f: &mut Frame, app: &App, area: Rect) {
         ("/", "search title / cwd / model"),
         ("R", "rescan transcripts"),
         ("g / G", "top / bottom"),
-        (&*detach.to_string(), "detach from an attached instance back to the deck"),
+        ("esc", "close the overlay (click outside it also works)"),
+        (&*detach.to_string(), "overlay → full screen; full screen → back to the deck"),
+        ("wheel, S-pgup/dn", "scroll the attached terminal's history"),
         ("q", "quit deck (instances keep running)"),
         ("Q", "quit and shut the daemon down"),
     ];
@@ -757,41 +762,71 @@ fn draw_help(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(Paragraph::new(lines), inner);
 }
 
-fn draw_attached(f: &mut Frame, app: &mut App, area: Rect) {
-    let Some(a) = &app.attached else { return };
-    let rows = area.height.saturating_sub(1);
-    let term_area = Rect { x: area.x, y: area.y, width: area.width, height: rows };
-    let cursor = term::render_screen(a.parser.screen(), term_area, f.buffer_mut());
-    if let Some((x, y)) = cursor {
-        f.set_cursor_position((x, y));
-    }
-    let id = a.id;
-    let inst = app.instance(id).cloned();
-    let sess = app.linked_session(id).cloned();
-    let detach = term::key_spec_display(&app.cfg.detach_key);
-    let mut spans = vec![Span::styled(" agentdeck ", Style::default().fg(Color::Black).bg(Color::Rgb(217, 119, 87)).bold())];
-    if let Some(i) = &inst {
+fn attached_title(app: &App, id: u32, max: usize) -> Vec<Span<'static>> {
+    let mut spans = vec![];
+    if let Some(i) = app.instance(id) {
         spans.push(Span::styled(format!(" #{} {} ", i.id, i.harness), Style::default().fg(harness_color(i.harness)).bold()));
-        spans.push(Span::styled(fmt_path(&i.cwd, 40), Style::default().fg(DIM)));
+        spans.push(Span::styled(fmt_path(&i.cwd, 30), Style::default().fg(DIM)));
     }
-    if let Some(s) = &sess {
-        spans.push(Span::styled("  │  ", Style::default().fg(DIM)));
+    if let Some(s) = app.linked_session(id) {
+        spans.push(Span::styled(" │ ", Style::default().fg(DIM)));
         spans.push(Span::raw(format!(
             "{} · {} tools · {} · {}",
-            truncate(&s.display_title(), 30),
+            truncate(&s.display_title(), max),
             s.tool_calls,
             fmt_tokens(s.usage.total()),
             fmt_cost(s.cost_usd)
         )));
         let st = match &s.state {
-            SessionState::Working { tool: Some(t) } => format!("  ⟳ {t}"),
-            SessionState::Working { tool: None } => "  ⟳ thinking".into(),
-            SessionState::WaitingForUser => "  ◐ waiting".into(),
+            SessionState::Working { tool: Some(t) } => format!(" ⟳ {t}"),
+            SessionState::Working { tool: None } => " ⟳ thinking".into(),
+            SessionState::WaitingForUser => " ◐ waiting".into(),
             SessionState::Unknown => String::new(),
         };
         spans.push(Span::styled(st, Style::default().fg(Color::Yellow)));
     }
-    let right = format!(" {detach} detach ");
+    spans.push(Span::raw(" "));
+    spans
+}
+
+fn draw_overlay(f: &mut Frame, app: &mut App, area: Rect) {
+    let Some(a) = &app.attached else { return };
+    let r = overlay_rect((area.width, area.height));
+    f.render_widget(Clear, r);
+    let detach = term::key_spec_display(&app.cfg.detach_key);
+    let scrolled = a.scroll;
+    let hint = if scrolled > 0 {
+        format!(" ↑{scrolled} lines · any key returns to live ")
+    } else {
+        format!(" esc close · {detach} full screen · wheel/shift-pgup history ")
+    };
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(if scrolled > 0 { Color::Yellow } else { Color::Rgb(217, 119, 87) }))
+        .title(Line::from(attached_title(app, a.id, 24)))
+        .title_bottom(Line::from(Span::styled(hint, Style::default().fg(DIM))).alignment(Alignment::Right));
+    let inner = block.inner(r);
+    f.render_widget(block, r);
+    let cursor = term::render_screen(a.parser.screen(), inner, f.buffer_mut());
+    if let (Some((x, y)), 0) = (cursor, scrolled) {
+        f.set_cursor_position((x, y));
+    }
+}
+
+fn draw_attached(f: &mut Frame, app: &mut App, area: Rect) {
+    let Some(a) = &app.attached else { return };
+    let rows = area.height.saturating_sub(1);
+    let term_area = Rect { x: area.x, y: area.y, width: area.width, height: rows };
+    let cursor = term::render_screen(a.parser.screen(), term_area, f.buffer_mut());
+    let scrolled = a.scroll;
+    if let (Some((x, y)), 0) = (cursor, scrolled) {
+        f.set_cursor_position((x, y));
+    }
+    let id = a.id;
+    let detach = term::key_spec_display(&app.cfg.detach_key);
+    let mut spans = vec![Span::styled(" agentdeck ", Style::default().fg(Color::Black).bg(Color::Rgb(217, 119, 87)).bold())];
+    spans.extend(attached_title(app, id, 30));
+    let right = if scrolled > 0 { format!(" ↑{scrolled} lines · any key returns to live ") } else { format!(" {detach} back to deck ") };
     let line = Line::from(spans);
     let bar = Rect { x: area.x, y: area.y + rows, width: area.width, height: 1 };
     f.render_widget(Paragraph::new(line).style(Style::default().bg(Color::Rgb(30, 30, 36))), bar);

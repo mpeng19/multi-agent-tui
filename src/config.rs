@@ -49,6 +49,8 @@ pub struct Config {
     pub scrollback: usize,
     /// Render prompts / replies in the preview as Markdown (toggle with `m`).
     pub markdown: bool,
+    /// What Enter opens for a live instance: "overlay" (popup box) or "full" (whole screen).
+    pub attach_mode: String,
 }
 
 impl Default for Config {
@@ -64,6 +66,7 @@ impl Default for Config {
             pricing: HashMap::new(),
             scrollback: 5000,
             markdown: true,
+            attach_mode: "overlay".into(),
         }
     }
 }

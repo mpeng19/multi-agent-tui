@@ -55,9 +55,29 @@ pub struct Row {
     pub expanded: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum AttachView {
+    /// Popup box over the deck (75% of the terminal).
+    Overlay,
+    /// Whole terminal, one status line at the bottom.
+    Full,
+}
+
 pub struct Attached {
     pub id: u32,
     pub parser: vt100::Parser,
+    pub view: AttachView,
+    /// Lines scrolled back into history (0 = live).
+    pub scroll: usize,
+}
+
+/// Size of the overlay box for a terminal of `size` (cols, rows): 75% each way, clamped so
+/// it stays usable in small or narrow terminals.
+pub fn overlay_rect(size: (u16, u16)) -> Rect {
+    let (w, h) = size;
+    let bw = ((w as u32 * 3 / 4) as u16).max(w.min(60)).min(w);
+    let bh = ((h as u32 * 3 / 4) as u16).max(h.min(16)).min(h);
+    Rect { x: (w - bw) / 2, y: (h - bh) / 2, width: bw, height: bh }
 }
 
 /// Headless runs grouped by script (harness + entrypoint + prompt template, split at time gaps).
@@ -606,8 +626,27 @@ impl App {
     // instances
     // ------------------------------------------------------------------
 
+    /// (rows, cols) the PTY gets for a given view.
+    pub fn term_size_for(&self, view: AttachView) -> (u16, u16) {
+        match view {
+            AttachView::Full => (self.size.1.saturating_sub(1).max(2), self.size.0.max(10)),
+            AttachView::Overlay => {
+                let r = overlay_rect(self.size);
+                (r.height.saturating_sub(2).max(2), r.width.saturating_sub(2).max(10))
+            }
+        }
+    }
+
     pub fn term_size_for_attach(&self) -> (u16, u16) {
-        (self.size.1.saturating_sub(1).max(2), self.size.0.max(10))
+        self.term_size_for(self.default_view())
+    }
+
+    fn default_view(&self) -> AttachView {
+        if self.cfg.attach_mode.eq_ignore_ascii_case("full") {
+            AttachView::Full
+        } else {
+            AttachView::Overlay
+        }
     }
 
     pub fn attach(&mut self, id: u32) {
@@ -620,10 +659,33 @@ impl App {
             self.status("instance has exited (d to remove)");
             return;
         }
-        let (rows, cols) = self.term_size_for_attach();
-        self.attached = Some(Attached { id, parser: vt100::Parser::new(rows, cols, 0) });
+        let view = self.default_view();
+        let (rows, cols) = self.term_size_for(view);
+        self.attached = Some(Attached { id, parser: vt100::Parser::new(rows, cols, 5000), view, scroll: 0 });
         self.mode = Mode::Attached;
         self.send(Request::Attach { id, rows, cols });
+    }
+
+    /// Switch between the overlay box and the full screen, resizing the PTY to match.
+    pub fn set_attach_view(&mut self, view: AttachView) {
+        let (rows, cols) = self.term_size_for(view);
+        let Some(a) = &mut self.attached else { return };
+        if a.view == view {
+            return;
+        }
+        a.view = view;
+        a.scroll = 0;
+        a.parser.screen_mut().set_scrollback(0);
+        a.parser.screen_mut().set_size(rows, cols);
+        let id = a.id;
+        self.send(Request::Resize { id, rows, cols });
+    }
+
+    fn scroll_attached(&mut self, delta: i64) {
+        let Some(a) = &mut self.attached else { return };
+        let want = (a.scroll as i64).saturating_add(delta).max(0) as usize;
+        a.parser.screen_mut().set_scrollback(want);
+        a.scroll = a.parser.screen().scrollback();
     }
 
     pub fn detach(&mut self) {
@@ -896,10 +958,17 @@ impl App {
                     }
                 }
             }
-            DEvent::Snapshot { id, rows, cols, data } => {
+            DEvent::Snapshot { id, rows, cols, data, scrollback } => {
                 if let Some(a) = &mut self.attached {
                     if a.id == id {
-                        a.parser = vt100::Parser::new(rows, cols, 0);
+                        a.parser = vt100::Parser::new(rows, cols, 5000);
+                        a.scroll = 0;
+                        // Seed history: feed the old lines, then scroll them all off the
+                        // visible area so the snapshot below lands on a clean screen.
+                        if !scrollback.is_empty() {
+                            a.parser.process(scrollback.join("\r\n").as_bytes());
+                            a.parser.process("\n".repeat(rows as usize).as_bytes());
+                        }
                         a.parser.process(&data);
                     }
                 }
@@ -940,11 +1009,13 @@ impl App {
         match e {
             CEvent::Resize(w, h) => {
                 self.size = (w, h);
-                if let Some(a) = &mut self.attached {
-                    let (rows, cols) = (h.saturating_sub(1).max(2), w.max(10));
-                    a.parser.screen_mut().set_size(rows, cols);
-                    let id = a.id;
-                    self.send(Request::Resize { id, rows, cols });
+                if let Some(view) = self.attached.as_ref().map(|a| a.view) {
+                    let (rows, cols) = self.term_size_for(view);
+                    if let Some(a) = &mut self.attached {
+                        a.parser.screen_mut().set_size(rows, cols);
+                        let id = a.id;
+                        self.send(Request::Resize { id, rows, cols });
+                    }
                 }
             }
             CEvent::Key(k) => {
@@ -988,9 +1059,27 @@ impl App {
     }
 
     fn on_key_attached(&mut self, k: KeyEvent) {
+        let Some(a) = &self.attached else { return };
+        let view = a.view;
         if term::key_matches(&self.cfg.detach_key, &k) {
+            match view {
+                AttachView::Overlay => self.set_attach_view(AttachView::Full),
+                AttachView::Full => self.detach(),
+            }
+            return;
+        }
+        if view == AttachView::Overlay && k.code == KeyCode::Esc && k.modifiers.is_empty() {
             self.detach();
             return;
+        }
+        // Shift+PgUp/PgDn page through history; any other key snaps back to live.
+        if k.modifiers.contains(KeyModifiers::SHIFT) && matches!(k.code, KeyCode::PageUp | KeyCode::PageDown) {
+            let page = self.attached.as_ref().map(|a| a.parser.screen().size().0 as i64 - 2).unwrap_or(10).max(1);
+            self.scroll_attached(if k.code == KeyCode::PageUp { page } else { -page });
+            return;
+        }
+        if self.attached.as_ref().map(|a| a.scroll > 0).unwrap_or(false) {
+            self.scroll_attached(i64::MIN / 2);
         }
         let Some(a) = &self.attached else { return };
         let id = a.id;
@@ -1247,16 +1336,41 @@ impl App {
         }
     }
 
+    /// Screen area occupied by the attached terminal (absolute coordinates).
+    pub fn attached_area(&self) -> Rect {
+        match self.attached.as_ref().map(|a| a.view) {
+            Some(AttachView::Overlay) => {
+                let r = overlay_rect(self.size);
+                Rect { x: r.x + 1, y: r.y + 1, width: r.width.saturating_sub(2), height: r.height.saturating_sub(2) }
+            }
+            _ => Rect { x: 0, y: 0, width: self.size.0, height: self.size.1.saturating_sub(1) },
+        }
+    }
+
     fn forward_mouse(&mut self, m: MouseEvent) {
         let Some(a) = &self.attached else { return };
+        let area = self.attached_area();
+        let inside = rect_contains(area, m.column, m.row);
+        if a.view == AttachView::Overlay && !inside {
+            if matches!(m.kind, MouseEventKind::Down(_)) {
+                self.detach();
+            }
+            return;
+        }
         let screen = a.parser.screen();
         if screen.mouse_protocol_mode() == vt100::MouseProtocolMode::None {
+            match m.kind {
+                MouseEventKind::ScrollUp => self.scroll_attached(3),
+                MouseEventKind::ScrollDown => self.scroll_attached(-3),
+                _ => {}
+            }
             return;
         }
         if screen.mouse_protocol_encoding() != vt100::MouseProtocolEncoding::Sgr {
             return;
         }
         let id = a.id;
+        let (col, row) = (m.column.saturating_sub(area.x), m.row.saturating_sub(area.y));
         let (btn, release) = match m.kind {
             MouseEventKind::Down(MouseButton::Left) => (0, false),
             MouseEventKind::Down(MouseButton::Middle) => (1, false),
@@ -1279,7 +1393,7 @@ impl App {
         if m.modifiers.contains(KeyModifiers::CONTROL) {
             b += 16;
         }
-        let seq = format!("\x1b[<{};{};{}{}", b, m.column + 1, m.row + 1, if release { 'm' } else { 'M' });
+        let seq = format!("\x1b[<{};{};{}{}", b, col + 1, row + 1, if release { 'm' } else { 'M' });
         self.send(Request::Input { id, data: seq.into_bytes() });
     }
 }

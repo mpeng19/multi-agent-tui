@@ -197,10 +197,11 @@ fn handle(st: &Shared, cid: ClientId, req: Request) -> bool {
                         inst.attached.push(cid);
                     }
                     inst.info.attached_clients = inst.attached.len() as u32;
+                    let scrollback = collect_scrollback(inst.parser.screen_mut(), 3000);
                     let screen = inst.parser.screen();
                     let mut data = screen.contents_formatted();
                     data.extend_from_slice(&screen.input_mode_formatted());
-                    Some(Event::Snapshot { id, rows, cols, data })
+                    Some(Event::Snapshot { id, rows, cols, data, scrollback })
                 }
                 None => Some(Event::Error { msg: format!("no instance {id}") }),
             };
@@ -285,6 +286,25 @@ fn handle(st: &Shared, cid: ClientId, req: Request) -> bool {
         }
     }
     false
+}
+
+/// Plain-text lines of the emulator's scrollback, oldest first, at most `max`.
+fn collect_scrollback(screen: &mut vt100::Screen, max: usize) -> Vec<String> {
+    screen.set_scrollback(usize::MAX);
+    let total = screen.scrollback().min(max);
+    let (rows, cols) = screen.size();
+    let mut out: Vec<String> = Vec::with_capacity(total);
+    let mut off = total;
+    while off > 0 {
+        screen.set_scrollback(off);
+        let take = (rows as usize).min(off);
+        for r in 0..take as u16 {
+            out.push(screen.contents_between(r, 0, r, cols).trim_end().to_string());
+        }
+        off -= take;
+    }
+    screen.set_scrollback(0);
+    out
 }
 
 fn resize_inst(inst: &mut Instance, rows: u16, cols: u16) {

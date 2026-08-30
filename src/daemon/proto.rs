@@ -96,12 +96,14 @@ pub enum Event {
         id: u32,
         data: Vec<u8>,
     },
-    /// Escape-sequence snapshot that reproduces the screen; sent on attach.
+    /// Escape-sequence snapshot that reproduces the screen; sent on attach, together with
+    /// the plain-text scrollback that precedes it (oldest first).
     Snapshot {
         id: u32,
         rows: u16,
         cols: u16,
         data: Vec<u8>,
+        scrollback: Vec<String>,
     },
     ScreenText {
         id: u32,

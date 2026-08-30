@@ -26,8 +26,10 @@ custom command) — both *across* instances and *inside* one: every session is s
   (`~/.pi/agent/sessions`) transcripts. Adding a harness is one parser module.
 - **Managed instances**: launch harnesses from the deck (`n`) or the CLI (`agentdeck new claude`).
   They run in PTYs owned by a small daemon, so they keep running when the popup closes.
-- **Attach in-TUI**: `enter` on a live instance renders the harness inside the deck (full
-  terminal emulation, keys/paste/mouse forwarded). `Ctrl-\` returns to the deck.
+- **Attach in-TUI**: `enter` on a live instance opens the harness in an overlay box (75% of the
+  deck) — type into it like a normal terminal, scroll its history with the wheel or
+  Shift+PgUp/PgDn, `esc` or a click outside closes it, `Ctrl-\` promotes it to full screen
+  (and `Ctrl-\` there returns to the deck). `attach_mode = "full"` skips the overlay.
 - **Preview before you click**: selecting anything shows a summary — state (working / waiting
   for input), model, cwd, duration, turns, tool calls, tokens (input / cache read / cache write /
   output), cost, last prompt, last reply — plus a live peek at the instance's screen.
@@ -101,7 +103,9 @@ split, a floating window in Zellij/WezTerm, or a plain terminal tab.
 | `J/K` `PgUp/PgDn` | scroll the preview pane |
 | `m` | toggle Markdown rendering of prompts/replies in the preview |
 | `R` | rescan transcripts |
-| `Ctrl-\` | detach from an attached instance (configurable) |
+| `esc` / click outside | close the attach overlay |
+| `Ctrl-\` | overlay → full screen · full screen → back to the deck (configurable) |
+| wheel, `Shift+PgUp/PgDn` | scroll the attached terminal's history (any key returns to live) |
 | `q` / `Q` | quit (instances keep running) / quit and stop the daemon |
 
 Mouse: click selects, double-click opens/attaches, wheel scrolls.
@@ -113,6 +117,7 @@ Mouse: click selects, double-click opens/attaches, wheel scrolls.
 ```toml
 recent_limit = 60          # sessions shown in the deck (a shows all)
 markdown = true            # render prompts/replies as Markdown in the preview (m toggles)
+attach_mode = "overlay"    # what enter opens for a live instance: "overlay" or "full"
 live_window_secs = 120     # a transcript touched within this window counts as active
 detach_key = "ctrl-\\"     # or "ctrl-]", "ctrl-q", "f12", ...
 scrollback = 5000
