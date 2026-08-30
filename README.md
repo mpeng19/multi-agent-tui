@@ -4,21 +4,7 @@ A fast popup TUI for managing coding-agent harnesses — **Claude Code**, **Code
 custom command) — both *across* instances and *inside* one: every session is shown as a tree of
 `agent → turn → tool call`, with subagents nested under the tool call that spawned them.
 
-```
- agentdeck  2 live instances · 114 sessions (3 active) · $57 last 24h                       daemon ●
-┌ agents ────────────────────────────────────────────┐┌ preview ─────────────────────────────────────┐
-│▾ ● #2 claude Multi-agent popup TUI      $14.28 9s  ││instance #2 claude  live                       │
-│  ▾ ◆ main                    122 tools · 35.8M · $39││command    claude --session-id 7f4c…           │
-│    ▸ › Ok the goal of this is to…    6 tools · 7m22s││state      working · running Bash              │
-│    ▾ › it should work for pdf…      18 tools · 18m40s││tokens     in 252  cache r 34.0M  w 1.5M  out …│
-│        ✓ Bash: cargo build 2>&1 | tail          2s  ││cost       $39.99                              │
-│        ✓ Agent: Write LaTeX→Unicode math converter  ││                                               │
-│          ↳ Write LaTeX→Unicode math…  31 tools · $4 ││last prompt                                    │
-│  ○ #1 custom /tmp                              now  ││  it should work for pdf …                     │
-│▸ · codex  Fix flaky integration test    $0.42 2h ago││── screen ─────────────────────────────────────│
-└────────────────────────────────────────────────────┘└───────────────────────────────────────────────┘
- enter attach/open  n new  r resume  x kill  space toggle  f filter  / search  ? help  q quit
-```
+![agentdeck — instances and sessions on the left, live preview with usage, cost and the last exchange on the right](imgs/example.png)
 
 ## Features
 
