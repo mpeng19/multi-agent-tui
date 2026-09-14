@@ -6,31 +6,6 @@ custom command) — both *across* instances and *inside* one: every session is s
 
 ![agentdeck — instances and sessions on the left, live preview with usage, cost and the last exchange on the right](imgs/example.png)
 
-## Features
-
-- **Multi-harness**: reads Claude Code (`~/.claude/projects`), Codex (`~/.codex/sessions`) and PI
-  (`~/.pi/agent/sessions`) transcripts. Adding a harness is one parser module.
-- **Managed instances**: launch harnesses from the deck (`n`) or the CLI (`agentdeck new claude`).
-  They run in PTYs owned by a small daemon, so they keep running when the popup closes.
-- **Attach in-TUI**: `enter` on a live instance opens the harness in an overlay box (75% of the
-  deck) — type into it like a normal terminal, scroll its history with the wheel or
-  Shift+PgUp/PgDn, `esc` or a click outside closes it, `Ctrl-\` promotes it to full screen
-  (and `Ctrl-\` there returns to the deck). `attach_mode = "full"` skips the overlay.
-- **Preview before you click**: selecting anything shows a summary — state (working / waiting
-  for input), model, cwd, duration, turns, tool calls, tokens (input / cache read / cache write /
-  output), cost, last prompt, last reply — plus a live peek at the instance's screen.
-- **Tree**: instance/session → agent → turn → tool call; subagents nest under the `Agent` call
-  that spawned them, with their own usage and cost rolled up.
-- **Batches**: headless runs (Claude Agent SDK, `claude -p`, `codex exec`) launched by one script
-  are folded into a single `⚙ claude·sdk-py ×37` row — expand it to see each run and its tree.
-  Grouping is by harness + entrypoint + prompt template, split at gaps of more than an hour.
-- **Persistent records**: a SQLite database (`~/Library/Application Support/agentdeck/agentdeck.db`
-  on macOS, `~/.local/share/agentdeck` on Linux) keeps a shortened record of every session:
-  cost, token usage by category, turns, tool calls, subagents, title, cwd, timestamps.
-  `agentdeck stats` aggregates it; `agentdeck sessions` lists it.
-- **Fast**: Rust, incremental parsing (only changed transcripts are re-read, ~1 ms per MB),
-  cached summaries for an instant first paint, background threads for everything I/O.
-
 ## Install
 
 Prebuilt binaries for macOS (Apple Silicon / Intel) and Linux (x86_64 / arm64) are on the
@@ -134,31 +109,6 @@ cache_write = 6.25         # defaults to 125% of input
 Environment: `AGENTDECK_SOCK` overrides the daemon socket path (`/tmp/agentdeck-$USER/default.sock`),
 `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `PI_CODING_AGENT_DIR` are honoured for transcript discovery.
 
-## How it works
-
-```
-┌────────────┐  unix socket   ┌──────────────┐   pty    ┌──────────┐
-│ agentdeck  │◀──────────────▶│   daemon     │◀────────▶│  claude  │
-│ (popup TUI)│  attach/input  │ vt100 screens│          │  codex…  │
-└─────┬──────┘  output/list   └──────────────┘          └────┬─────┘
-      │ scan (1 s, stat-only; reparse on change)             │ writes
-      ▼                                                      ▼
-  SQLite records  ◀──────────────────────────  ~/.claude/projects/**.jsonl
-                                               ~/.codex/sessions/**.jsonl
-                                               ~/.pi/agent/sessions/**.jsonl
-```
-
-- The daemon outlives the deck. After upgrading agentdeck, the deck restarts an idle daemon
-  from the old build by itself; if that daemon still has live instances it says so in the header
-  and `Q` (or `agentdeck daemon --restart`) restarts it once you're ready to lose them.
-- Instances launched through the deck are linked to their transcript deterministically where
-  the harness allows it (Claude Code: `--session-id`), otherwise by cwd + start time.
-- Costs are computed from the token counts with a built-in price table (Anthropic first-party
-  rates incl. cache read/write multipliers; OpenAI rates for Codex). PI records its own cost,
-  which is used as-is. Unknown models show a `?` and can be added in the config.
-- Sessions that were *not* started through the deck are still listed with their full tree and
-  usage; they just can't be attached (use `r` to resume them in a managed instance).
-
 ## Development
 
 ```sh
@@ -170,21 +120,6 @@ make test
 
 Releases: push a `v*` tag; the release workflow builds the four platform tarballs, attaches them
 (with sha256 sums) to a GitHub release and generates the notes from the commits.
-
-## Layout
-
-```
-src/main.rs        CLI + TUI event loop
-src/app.rs         deck state, tree rows, key/mouse handling
-src/ui.rs          rendering (tree, preview, popups, attached terminal)
-src/term.rs        vt100 → ratatui rendering, key encoding for the PTY
-src/scan.rs        transcript discovery + incremental parsing thread
-src/harness/       per-harness adapters: claude.rs, codex.rs, pi.rs
-src/daemon/        PTY-hosting daemon + wire protocol
-src/store.rs       SQLite persistence
-src/pricing.rs     model price table
-src/model.rs       shared data model
-```
 
 ## License
 
